@@ -146,6 +146,8 @@ private:
     bool skipPending_{false};
     bool dislikePending_{false};
     bool hasLastSkipTime_{false};
+    uint64_t debouncedTrackGeneration_{0};
+    std::string debouncedTrackId_;
     std::chrono::steady_clock::time_point lastSkipAcceptedAt_{};
 
     StateSnapshot snapshot_;

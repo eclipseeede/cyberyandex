@@ -757,6 +757,19 @@ TEST_CASE("RapidSkipSpam_CoalescesSkipsAndNeverDuplicatesFeedback", "[WaveContro
             res.value = std::move(batch);
             return res;
         };
+        fake->onSendFeedback = [](
+            std::string_view type,
+            std::string_view,
+            std::string_view,
+            double,
+            const std::atomic<bool>&) {
+            if (type == "skip") {
+                std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            }
+            yw::ApiResult<bool> ok;
+            ok.value = true;
+            return ok;
+        };
 
         yw::AudioStreamServer server;
         REQUIRE(server.Start(0));
@@ -870,6 +883,72 @@ TEST_CASE("RapidSkipSpam_CoalescesSkipsAndNeverDuplicatesFeedback", "[WaveContro
         controller.Stop();
         server.Stop();
     }
+
+    SECTION("Immediate valid skip right after a new track loads is not suppressed by previous skip window") {
+        auto fake = std::make_shared<SharedFakeState>();
+        fake->onFetchWaveTracks = [](std::string_view, const std::atomic<bool>&) {
+            yw::ApiResult<yw::WaveBatch> res;
+            yw::WaveBatch batch;
+            batch.batchId = "batch-immediate";
+            batch.tracks = {
+                MakeTrack("t1", "a1", "Track 1", "Artist"),
+                MakeTrack("t2", "a2", "Track 2", "Artist"),
+                MakeTrack("t3", "a3", "Track 3", "Artist"),
+                MakeTrack("t4", "a4", "Track 4", "Artist"),
+            };
+            res.value = std::move(batch);
+            return res;
+        };
+
+        yw::AudioStreamServer server;
+        REQUIRE(server.Start(0));
+
+        // Use default 350ms debounce window; skipping t2 immediately (<250ms) after t2 loads must succeed.
+        yw::WaveController controller(
+            MakeValidConfig(false),
+            std::make_unique<FakeYandexClient>(fake),
+            server);
+        controller.Start();
+
+        WaitForSnapshot(controller, [](const yw::StateSnapshot& s) {
+            return s.track.id == "t1" && s.status == yw::StatusCode::Ready;
+        });
+
+        controller.RequestSkip();
+        WaitForSnapshot(controller, [](const yw::StateSnapshot& s) {
+            return s.track.id == "t2" && s.status == yw::StatusCode::Ready;
+        });
+
+        // Immediately skip newly loaded t2 within the 350ms window of t1's skip
+        controller.RequestSkip();
+        const auto snapT3 = WaitForSnapshot(
+            controller,
+            [](const yw::StateSnapshot& s) {
+                return s.track.id == "t3" && s.status == yw::StatusCode::Ready;
+            },
+            std::chrono::milliseconds(250));
+        REQUIRE(snapT3.track.id == "t3");
+
+        {
+            std::lock_guard<std::mutex> lock(fake->mutex);
+            int skipT1 = 0;
+            int skipT2 = 0;
+            for (const auto& fb : fake->feedbackCalls) {
+                if (fb.type == "skip") {
+                    if (fb.trackIdWithAlbum == "t1:a1") {
+                        ++skipT1;
+                    } else if (fb.trackIdWithAlbum == "t2:a2") {
+                        ++skipT2;
+                    }
+                }
+            }
+            REQUIRE(skipT1 == 1);
+            REQUIRE(skipT2 == 1);
+        }
+
+        controller.Stop();
+        server.Stop();
+    }
 }
 
 TEST_CASE("ToggleLike_UpdatesOptimisticallyAndRollsBackOnFailure", "[WaveController]") {
@@ -935,7 +1014,16 @@ TEST_CASE("ToggleLike_UpdatesOptimisticallyAndRollsBackOnFailure", "[WaveControl
             res.value = std::move(batch);
             return res;
         };
-        fake->onSetTrackLiked = [](std::string_view, std::string_view, bool, const std::atomic<bool>&) {
+        std::mutex gateMtx;
+        std::condition_variable gateCv;
+        bool releaseLike = false;
+        fake->onSetTrackLiked = [&](std::string_view, std::string_view, bool, const std::atomic<bool>& cancel) {
+            {
+                std::unique_lock<std::mutex> lk(gateMtx);
+                gateCv.wait_for(lk, std::chrono::seconds(2), [&]() {
+                    return releaseLike || cancel.load(std::memory_order_acquire);
+                });
+            }
             yw::ApiResult<bool> err;
             err.errorStatus = yw::StatusCode::NetworkError;
             err.errorMessage = "Нет связи с Яндекс Музыкой";
@@ -959,6 +1047,12 @@ TEST_CASE("ToggleLike_UpdatesOptimisticallyAndRollsBackOnFailure", "[WaveControl
         controller.RequestToggleLike();
         const auto optimistic = controller.GetSnapshot();
         REQUIRE(optimistic.track.liked == true);
+
+        {
+            std::lock_guard<std::mutex> lk(gateMtx);
+            releaseLike = true;
+        }
+        gateCv.notify_all();
 
         const auto rolledBack = WaitForSnapshot(controller, [](const yw::StateSnapshot& s) {
             return !s.track.liked && !s.errorMessage.empty();
@@ -1227,7 +1321,16 @@ TEST_CASE("UpdateWaveSettings_ClearsQueueFetchesFreshBatchAndRollsBackOnError", 
             res.value = std::move(batch);
             return res;
         };
-        fake->onUpdateWaveSettings = [](const yw::WaveSettings&, const std::atomic<bool>&) {
+        std::mutex gateMtx;
+        std::condition_variable gateCv;
+        bool releaseSettings = false;
+        fake->onUpdateWaveSettings = [&](const yw::WaveSettings&, const std::atomic<bool>& cancel) {
+            {
+                std::unique_lock<std::mutex> lk(gateMtx);
+                gateCv.wait_for(lk, std::chrono::seconds(2), [&]() {
+                    return releaseSettings || cancel.load(std::memory_order_acquire);
+                });
+            }
             yw::ApiResult<bool> err;
             err.errorStatus = yw::StatusCode::NetworkError;
             err.errorMessage = "Нет связи с Яндекс Музыкой";
@@ -1252,11 +1355,86 @@ TEST_CASE("UpdateWaveSettings_ClearsQueueFetchesFreshBatchAndRollsBackOnError", 
         controller.RequestSetWaveSettings(yw::WaveSettings{"sad", "favorite", "not-russian"});
         REQUIRE(controller.GetSnapshot().settings == yw::WaveSettings{"sad", "favorite", "not-russian"});
 
+        {
+            std::lock_guard<std::mutex> lk(gateMtx);
+            releaseSettings = true;
+        }
+        gateCv.notify_all();
+
         const auto rolledBack = WaitForSnapshot(controller, [&](const yw::StateSnapshot& s) {
             return s.settings == prevSettings && !s.errorMessage.empty();
         });
         REQUIRE(rolledBack.settings == prevSettings);
         REQUIRE(rolledBack.errorMessage == "Нет связи с Яндекс Музыкой");
+
+        controller.Stop();
+        server.Stop();
+    }
+
+    SECTION("Clears stale prefetched queue when UpdateWaveSettings succeeds even if FetchWaveTracks fails") {
+        auto fake = std::make_shared<SharedFakeState>();
+        std::atomic<int> waveFetchCount{0};
+        fake->onFetchWaveTracks = [&waveFetchCount](std::string_view, const std::atomic<bool>&) {
+            const int idx = waveFetchCount.fetch_add(1, std::memory_order_acq_rel);
+            if (idx == 0) {
+                yw::ApiResult<yw::WaveBatch> res;
+                yw::WaveBatch batch;
+                batch.batchId = "old-batch";
+                batch.tracks = {
+                    MakeTrack("old1", "a1", "Old 1", "A"),
+                    MakeTrack("old2", "a2", "Old 2", "A"),
+                    MakeTrack("old3", "a3", "Old 3", "A"),
+                    MakeTrack("old4", "a4", "Old 4", "A"),
+                };
+                res.value = std::move(batch);
+                return res;
+            }
+            if (idx == 1) {
+                yw::ApiResult<yw::WaveBatch> err;
+                err.errorStatus = yw::StatusCode::NetworkError;
+                err.errorMessage = "Нет связи с Яндекс Музыкой";
+                err.httpStatus = 503;
+                return err;
+            }
+            yw::ApiResult<yw::WaveBatch> res;
+            yw::WaveBatch batch;
+            batch.batchId = "new-batch";
+            batch.tracks = {
+                MakeTrack("new1", "na1", "New 1", "B"),
+                MakeTrack("new2", "na2", "New 2", "B"),
+                MakeTrack("new3", "na3", "New 3", "B"),
+            };
+            res.value = std::move(batch);
+            return res;
+        };
+
+        yw::AudioStreamServer server;
+        REQUIRE(server.Start(0));
+
+        yw::WaveController controller(
+            MakeValidConfig(false),
+            std::make_unique<FakeYandexClient>(fake),
+            server);
+        controller.Start();
+
+        WaitForSnapshot(controller, [](const yw::StateSnapshot& s) {
+            return s.track.id == "old1" && s.status == yw::StatusCode::Ready;
+        });
+        REQUIRE(fake->WaitUntil([&]() { return fake->downloadCalls.size() >= 2; }));
+
+        const yw::WaveSettings target{"active", "discover", "russian"};
+        controller.RequestSetWaveSettings(target);
+
+        const auto netErrSnap = WaitForSnapshot(controller, [](const yw::StateSnapshot& s) {
+            return s.status == yw::StatusCode::NetworkError;
+        });
+        REQUIRE(netErrSnap.settings == target);
+
+        controller.RequestSkip();
+        const auto afterSkip = WaitForSnapshot(controller, [](const yw::StateSnapshot& s) {
+            return s.track.id == "new1" && s.status == yw::StatusCode::Ready;
+        });
+        REQUIRE(afterSkip.settings == target);
 
         controller.Stop();
         server.Stop();

@@ -90,6 +90,8 @@ void WaveController::Start() {
         skipPending_ = false;
         dislikePending_ = false;
         hasLastSkipTime_ = false;
+        debouncedTrackGeneration_ = 0;
+        debouncedTrackId_.clear();
     }
     {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
@@ -158,12 +160,14 @@ void WaveController::RequestSkip() {
     }
 
     uint64_t expectedGen = 0;
+    std::string expectedTrackId;
     {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
         if (!hasLoadedTrack_ || IsFatalStationStatus(snapshot_.status)) {
             return;
         }
         expectedGen = snapshotGeneration_;
+        expectedTrackId = snapshot_.track.id;
     }
 
     {
@@ -172,11 +176,16 @@ void WaveController::RequestSkip() {
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (hasLastSkipTime_ && (now - lastSkipAcceptedAt_) < skipDebounceWindow_) {
+        if (hasLastSkipTime_ &&
+            debouncedTrackGeneration_ == expectedGen &&
+            debouncedTrackId_ == expectedTrackId &&
+            (now - lastSkipAcceptedAt_) < skipDebounceWindow_) {
             return;
         }
         skipPending_ = true;
         hasLastSkipTime_ = true;
+        debouncedTrackGeneration_ = expectedGen;
+        debouncedTrackId_ = std::move(expectedTrackId);
         lastSkipAcceptedAt_ = now;
         if (inBackoffWait_) {
             retryWakeRequested_ = true;
@@ -509,8 +518,6 @@ void WaveController::ProcessCommand(const Command& cmd) {
 }
 
 void WaveController::HandleSkip(const Command& cmd) {
-    bool didSkip = false;
-
     if (hasCurrentTrack_ && cmd.trackGeneration == trackGeneration_) {
         if (currentTrack_.info.id != lastSkippedTrackId_) {
             lastSkippedTrackId_ = currentTrack_.info.id;
@@ -530,7 +537,6 @@ void WaveController::HandleSkip(const Command& cmd) {
 
         hasCurrentTrack_ = false;
         if (AdvanceToNextTrack()) {
-            didSkip = true;
             needsRecovery_ = false;
             RefillQueueIfNeeded();
             PrefetchNextTrack();
@@ -539,14 +545,8 @@ void WaveController::HandleSkip(const Command& cmd) {
         }
     }
 
-    {
-        std::lock_guard<std::mutex> queueLock(queueMutex_);
-        if (didSkip) {
-            hasLastSkipTime_ = true;
-            lastSkipAcceptedAt_ = std::chrono::steady_clock::now();
-        }
-        skipPending_ = false;
-    }
+    std::lock_guard<std::mutex> queueLock(queueMutex_);
+    skipPending_ = false;
 }
 
 void WaveController::HandleDislike(const Command& cmd) {
@@ -665,6 +665,8 @@ void WaveController::HandleSetWaveSettings(const Command& cmd) {
     }
 
     confirmedSettings_ = cmd.settings;
+    queue_.clear();
+    lastFetchedTrackId_.clear();
     ClearTransientNetworkError();
 
     const DownloadOutcome batchOutcome = FetchBatchIntoQueue("", true);
@@ -681,6 +683,8 @@ void WaveController::HandleSetWaveSettings(const Command& cmd) {
         } else {
             PrefetchNextTrack();
         }
+    } else if (!hasCurrentTrack_ && !ShouldCancel() && !authFailed_) {
+        needsRecovery_ = true;
     }
 }
 
@@ -723,10 +727,7 @@ bool WaveController::AdvanceToNextTrack() {
                 return false;
             }
             refilledDuringRecovery = true;
-            const std::string anchorId =
-                !lastFetchedTrackId_.empty() ? lastFetchedTrackId_
-                                             : (currentTrack_.info.id);
-            const DownloadOutcome batchOutcome = FetchBatchIntoQueue(anchorId, false);
+            const DownloadOutcome batchOutcome = FetchBatchIntoQueue(lastFetchedTrackId_, false);
             if (batchOutcome != DownloadOutcome::Loaded) {
                 return false;
             }
@@ -816,10 +817,7 @@ void WaveController::RefillQueueIfNeeded() {
         return;
     }
 
-    const std::string anchorId =
-        !lastFetchedTrackId_.empty() ? lastFetchedTrackId_ : currentTrack_.info.id;
-
-    const auto res = client_->FetchWaveTracks(anchorId, cancelFlag_);
+    const auto res = client_->FetchWaveTracks(lastFetchedTrackId_, cancelFlag_);
     if (res.cancelled || ShouldCancel()) {
         return;
     }
@@ -972,15 +970,25 @@ void WaveController::SetNetworkErrorState(std::string_view message) {
 }
 
 void WaveController::PublishLoadedTrack(const TrackInfo& track) {
-    std::lock_guard<std::mutex> lock(stateMutex_);
-    hasLoadedTrack_ = true;
-    confirmedLiked_ = track.liked;
-    snapshotGeneration_ = trackGeneration_;
-    snapshot_.track = track;
-    snapshot_.track.disliked = false;
-    snapshot_.errorMessage.clear();
-    snapshot_.status = ComputeActiveOrPausedStatus(snapshot_.stationActive);
-    ++snapshot_.revision;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        hasLoadedTrack_ = true;
+        confirmedLiked_ = track.liked;
+        snapshotGeneration_ = trackGeneration_;
+        snapshot_.track = track;
+        snapshot_.track.disliked = false;
+        snapshot_.errorMessage.clear();
+        snapshot_.status = ComputeActiveOrPausedStatus(snapshot_.stationActive);
+        ++snapshot_.revision;
+    }
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (debouncedTrackGeneration_ != trackGeneration_) {
+            hasLastSkipTime_ = false;
+            debouncedTrackGeneration_ = 0;
+            debouncedTrackId_.clear();
+        }
+    }
 }
 
 void WaveController::ClearTransientNetworkError() {
