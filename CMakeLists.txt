@@ -58,6 +58,7 @@ add_library(yandex_wave_core STATIC
     src/core/Config.cpp
     src/core/Logger.cpp
     src/core/YandexProtocol.cpp
+    src/core/YandexMusicClient.cpp
 )
 
 target_include_directories(yandex_wave_core
@@ -99,6 +100,7 @@ enable_testing()
 add_executable(yandex_wave_tests
     tests/test_config_logger.cpp
     tests/test_yandex_protocol.cpp
+    tests/test_yandex_client.cpp
 )
 
 target_link_libraries(yandex_wave_tests
