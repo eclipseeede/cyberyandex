@@ -282,7 +282,10 @@ void AudioStreamServer::Stop() {
 }
 
 void AudioStreamServer::StopInternal() {
-    stopRequested_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        stopRequested_.store(true, std::memory_order_release);
+    }
     stateCv_.notify_all();
 
     if (acceptThread_.joinable()) {
@@ -321,6 +324,7 @@ void AudioStreamServer::LoadTrack(
     std::lock_guard<std::mutex> lock(stateMutex_);
     currentTrack_ = std::move(track);
     onTrackEnded_ = std::move(onTrackEnded);
+    ++trackGeneration_;
     frameCursor_ = 0;
     playedSeconds_ = 0.0;
     trackEndedNotified_ = false;
@@ -495,11 +499,17 @@ void AudioStreamServer::StreamLoop() {
 
             std::vector<uint8_t> frameToSend;
             double frameDurationMs = kSilentDurationMs;
-            std::function<void()> endedCallback;
+            bool isTrackFrame = false;
+            uint64_t expectedGeneration = 0;
+            size_t prevCursor = 0;
+            double prevPlayedSeconds = 0.0;
             bool swapPending = false;
 
             {
                 std::lock_guard<std::mutex> lock(stateMutex_);
+                if (stopRequested_.load(std::memory_order_acquire)) {
+                    break;
+                }
                 if (pendingClient_ != kInvalidSocket) {
                     swapPending = true;
                 } else if (!paused_ && currentTrack_ && frameCursor_ < currentTrack_->frames.size()) {
@@ -513,12 +523,12 @@ void AudioStreamServer::StreamLoop() {
                         if (meta.durationMs > 0.0) {
                             frameDurationMs = meta.durationMs;
                         }
+                        isTrackFrame = true;
+                        expectedGeneration = trackGeneration_;
+                        prevCursor = frameCursor_;
+                        prevPlayedSeconds = playedSeconds_;
                         ++frameCursor_;
                         playedSeconds_ += frameDurationMs / 1000.0;
-                        if (frameCursor_ >= currentTrack_->frames.size() && !trackEndedNotified_) {
-                            trackEndedNotified_ = true;
-                            endedCallback = onTrackEnded_;
-                        }
                     }
                 }
             }
@@ -537,11 +547,32 @@ void AudioStreamServer::StreamLoop() {
                 1000,
                 [&]() { return stopRequested_.load(std::memory_order_acquire) || HasPendingClient(); });
             if (!sentOk) {
+                if (isTrackFrame) {
+                    std::lock_guard<std::mutex> lock(stateMutex_);
+                    if (trackGeneration_ == expectedGeneration) {
+                        frameCursor_ = prevCursor;
+                        playedSeconds_ = prevPlayedSeconds;
+                    }
+                }
                 CloseSocketClean(activeClient);
                 LogInfo("AudioStreamServer streaming client disconnected");
+                continue;
             }
 
-            if (endedCallback) {
+            std::function<void()> endedCallback;
+            if (isTrackFrame) {
+                std::lock_guard<std::mutex> lock(stateMutex_);
+                if (!stopRequested_.load(std::memory_order_acquire) &&
+                    trackGeneration_ == expectedGeneration &&
+                    currentTrack_ &&
+                    frameCursor_ >= currentTrack_->frames.size() &&
+                    !trackEndedNotified_) {
+                    trackEndedNotified_ = true;
+                    endedCallback = onTrackEnded_;
+                }
+            }
+
+            if (endedCallback && !stopRequested_.load(std::memory_order_acquire)) {
                 try {
                     endedCallback();
                 } catch (const std::exception& e) {

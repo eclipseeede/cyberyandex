@@ -63,6 +63,7 @@ private:
     std::uintptr_t pendingClient_{kInvalidSocket};
     std::shared_ptr<const SanitizedTrack> currentTrack_;
     std::function<void()> onTrackEnded_;
+    uint64_t trackGeneration_{0};
     size_t frameCursor_{0};
     double playedSeconds_{0.0};
     bool paused_{false};

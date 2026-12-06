@@ -695,3 +695,195 @@ TEST_CASE("StreamServer_ClientDisconnectAndReconnect_RecoversCleanly", "[AudioSt
     REQUIRE_FALSE(server.IsRunning());
     REQUIRE(server.BoundPort() == 0);
 }
+
+TEST_CASE("StreamServer_IdleStartStop_CompletesPromptlyWithoutClients", "[AudioStreamServer]") {
+    WsaGuard wsa;
+    REQUIRE(wsa.initialized);
+
+    for (int iteration = 0; iteration < 25; ++iteration) {
+        yw::AudioStreamServer server;
+        REQUIRE(server.Start(0));
+        REQUIRE(server.IsRunning());
+        REQUIRE(server.BoundPort() != 0);
+
+        const auto stopStart = std::chrono::steady_clock::now();
+        server.Stop();
+        const auto stopElapsed = std::chrono::steady_clock::now() - stopStart;
+
+        REQUIRE(stopElapsed < std::chrono::milliseconds(1000));
+        REQUIRE_FALSE(server.IsRunning());
+        REQUIRE(server.BoundPort() == 0);
+    }
+
+    // Destructor must also stop cleanly when idle with no explicit Stop() call
+    const auto dtorStart = std::chrono::steady_clock::now();
+    {
+        yw::AudioStreamServer server;
+        REQUIRE(server.Start(0));
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    const auto dtorElapsed = std::chrono::steady_clock::now() - dtorStart;
+    REQUIRE(dtorElapsed < std::chrono::milliseconds(1000));
+}
+
+TEST_CASE("StreamServer_FailedOrAbortedSend_DoesNotInvokeOnTrackEnded", "[AudioStreamServer]") {
+    WsaGuard wsa;
+    REQUIRE(wsa.initialized);
+
+    SECTION("Client disconnect before final frame preserves remaining frames and defers onTrackEnded") {
+        yw::AudioStreamServer server;
+        auto track = MakeSyntheticTrack(8, 'A');
+        std::atomic<int> endedCount{0};
+        server.SetPaused(true);
+        server.LoadTrack(track, [&]() { endedCount.fetch_add(1, std::memory_order_release); });
+        REQUIRE(server.Start(0));
+
+        {
+            SocketGuard client1 = ConnectLoopback(server.BoundPort());
+            SendString(client1.sock, "GET /stream.mp3 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+            std::vector<uint8_t> buf1;
+            REQUIRE(ReadHttpHeaderAndAppendBody(client1.sock, buf1) == kExpectedHttpHeader);
+
+            // Drain initial burst as silent frames while paused so playback pacing is 1x
+            std::vector<ObservedFrame> silentBatch;
+            REQUIRE(ReadAtLeastFrames(client1.sock, buf1, silentBatch, 6, 1000));
+
+            server.SetPaused(false);
+
+            // Read 2 real frames (indices 0 and 1), then hard-abort client1 before track finishes
+            std::vector<ObservedFrame> receivedA;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+            while (receivedA.size() < 2 && std::chrono::steady_clock::now() < deadline) {
+                std::vector<ObservedFrame> batch;
+                if (!ReadAtLeastFrames(client1.sock, buf1, batch, 1, 200)) {
+                    break;
+                }
+                for (const auto& f : batch) {
+                    if (!f.isSilent) {
+                        receivedA.push_back(f);
+                    }
+                }
+            }
+            REQUIRE(receivedA.size() >= 2);
+            REQUIRE(endedCount.load(std::memory_order_acquire) == 0);
+
+            linger abortLinger{};
+            abortLinger.l_onoff = 1;
+            abortLinger.l_linger = 0;
+            setsockopt(
+                client1.sock,
+                SOL_SOCKET,
+                SO_LINGER,
+                reinterpret_cast<const char*>(&abortLinger),
+                sizeof(abortLinger));
+        } // client1 hard-aborted before final frame
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        REQUIRE(endedCount.load(std::memory_order_acquire) == 0);
+
+        // New client reconnects and receives remaining frames through the end, firing onTrackEnded once
+        SocketGuard client2 = ConnectLoopback(server.BoundPort());
+        SendString(client2.sock, "GET /stream.mp3 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+        std::vector<uint8_t> buf2;
+        REQUIRE(ReadHttpHeaderAndAppendBody(client2.sock, buf2) == kExpectedHttpHeader);
+
+        std::vector<ObservedFrame> frames2;
+        const auto cbDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        while (endedCount.load(std::memory_order_acquire) == 0 &&
+               std::chrono::steady_clock::now() < cbDeadline) {
+            ReadAtLeastFrames(client2.sock, buf2, frames2, frames2.size() + 1, 100);
+        }
+        REQUIRE(endedCount.load(std::memory_order_acquire) == 1);
+        REQUIRE(frames2.size() >= 2);
+
+        server.Stop();
+    }
+
+    SECTION("Stop aborts stalled send without firing onTrackEnded") {
+        yw::AudioStreamServer server;
+        auto track = MakeSyntheticTrack(1, 'S');
+        std::atomic<int> endedCount{0};
+        server.SetPaused(true);
+        server.LoadTrack(track, [&]() { endedCount.fetch_add(1, std::memory_order_release); });
+        REQUIRE(server.Start(0));
+
+        SocketGuard client = ConnectLoopback(server.BoundPort());
+        SendString(client.sock, "GET /stream.mp3 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+        std::vector<uint8_t> buf;
+        REQUIRE(ReadHttpHeaderAndAppendBody(client.sock, buf) == kExpectedHttpHeader);
+
+        // Close client abruptly before unpausing and immediately stop server
+        linger abortLinger{};
+        abortLinger.l_onoff = 1;
+        abortLinger.l_linger = 0;
+        setsockopt(
+            client.sock,
+            SOL_SOCKET,
+            SO_LINGER,
+            reinterpret_cast<const char*>(&abortLinger),
+            sizeof(abortLinger));
+        client.Reset();
+
+        server.SetPaused(false);
+        server.Stop();
+
+        REQUIRE(endedCount.load(std::memory_order_acquire) == 0);
+    }
+
+    SECTION("Client replacement mid-track aborts old stream without firing premature onTrackEnded") {
+        yw::AudioStreamServer server;
+        auto track = MakeSyntheticTrack(8, 'R');
+        std::atomic<int> endedCount{0};
+        server.SetPaused(true);
+        server.LoadTrack(track, [&]() { endedCount.fetch_add(1, std::memory_order_release); });
+        REQUIRE(server.Start(0));
+
+        SocketGuard client1 = ConnectLoopback(server.BoundPort());
+        SendString(client1.sock, "GET /stream.mp3 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+        std::vector<uint8_t> buf1;
+        REQUIRE(ReadHttpHeaderAndAppendBody(client1.sock, buf1) == kExpectedHttpHeader);
+
+        std::vector<ObservedFrame> silentBatch;
+        REQUIRE(ReadAtLeastFrames(client1.sock, buf1, silentBatch, 6, 1000));
+
+        server.SetPaused(false);
+
+        std::vector<ObservedFrame> frames1;
+        const auto d1 = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+        while (frames1.size() < 2 && std::chrono::steady_clock::now() < d1) {
+            std::vector<ObservedFrame> batch;
+            if (!ReadAtLeastFrames(client1.sock, buf1, batch, 1, 200)) {
+                break;
+            }
+            for (const auto& f : batch) {
+                if (!f.isSilent) {
+                    frames1.push_back(f);
+                }
+            }
+        }
+        REQUIRE(frames1.size() >= 2);
+        REQUIRE(endedCount.load(std::memory_order_acquire) == 0);
+
+        SocketGuard client2 = ConnectLoopback(server.BoundPort());
+        SendString(client2.sock, "GET /stream.mp3 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+        std::vector<uint8_t> buf2;
+        REQUIRE(ReadHttpHeaderAndAppendBody(client2.sock, buf2) == kExpectedHttpHeader);
+
+        std::vector<ObservedFrame> frames2;
+        const auto d2 = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        while (endedCount.load(std::memory_order_acquire) == 0 &&
+               std::chrono::steady_clock::now() < d2) {
+            ReadAtLeastFrames(client2.sock, buf2, frames2, frames2.size() + 1, 100);
+        }
+        REQUIRE(endedCount.load(std::memory_order_acquire) == 1);
+        REQUIRE_FALSE(frames2.empty());
+        REQUIRE(frames2.front().marker == 'R');
+
+        server.Stop();
+    }
+}
