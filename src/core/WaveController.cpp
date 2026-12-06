@@ -1,0 +1,1022 @@
+#include "core/WaveController.hpp"
+
+#include "core/YandexProtocol.hpp"
+
+#include <algorithm>
+#include <utility>
+
+namespace yw {
+namespace {
+
+constexpr std::string_view kErrMissingToken = "Нужен OAuth-токен в config.json";
+constexpr std::string_view kErrAuthDefault = "Токен недействителен или истёк";
+constexpr std::string_view kErrNetworkDefault = "Нет связи с Яндекс Музыкой";
+
+constexpr std::chrono::milliseconds kInitialBackoff{200};
+constexpr std::chrono::milliseconds kMaxBackoff{30000};
+constexpr size_t kQueueRefillThreshold = 2;
+constexpr size_t kMaxConsecutiveTrackFailures = 5;
+
+std::string FormatTrackIdWithAlbum(const TrackInfo& track) {
+    if (track.albumId.empty()) {
+        return track.id;
+    }
+    return track.id + ":" + track.albumId;
+}
+
+std::string ResolveErrorText(std::string_view candidate, std::string_view fallback) {
+    return candidate.empty() ? std::string(fallback) : std::string(candidate);
+}
+
+bool IsFatalStationStatus(StatusCode status) {
+    return status == StatusCode::AuthError || status == StatusCode::MissingToken;
+}
+
+} // namespace
+
+WaveController::WaveController(
+    Config config,
+    std::unique_ptr<IYandexClient> client,
+    AudioStreamServer& streamServer,
+    Logger* logger,
+    std::chrono::milliseconds skipDebounceWindow)
+    : config_(std::move(config)),
+      client_(std::move(client)),
+      streamServer_(streamServer),
+      logger_(logger),
+      skipDebounceWindow_(std::max(std::chrono::milliseconds(0), skipDebounceWindow)) {}
+
+WaveController::~WaveController() {
+    Stop();
+}
+
+void WaveController::Start() {
+    std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex_);
+    if (workerThread_.joinable()) {
+        return;
+    }
+
+    if (config_.pauseWhenInactive) {
+        std::lock_guard<std::mutex> pauseLock(pauseMutex_);
+        bool shouldPause = false;
+        {
+            std::lock_guard<std::mutex> stateLock(stateMutex_);
+            shouldPause = !snapshot_.stationActive;
+        }
+        streamServer_.SetPaused(shouldPause);
+    }
+
+    if (config_.oauthToken.empty()) {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        snapshot_.status = StatusCode::MissingToken;
+        snapshot_.errorMessage = std::string(kErrMissingToken);
+        ++snapshot_.revision;
+        return;
+    }
+
+    if (!client_) {
+        LogError("WaveController started without IYandexClient");
+        SetNetworkErrorState(kErrNetworkDefault);
+        return;
+    }
+
+    cancelFlag_.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        stopRequested_ = false;
+        inBackoffWait_ = false;
+        retryWakeRequested_ = false;
+        commands_.clear();
+        skipPending_ = false;
+        dislikePending_ = false;
+        hasLastSkipTime_ = false;
+    }
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        snapshot_.status = StatusCode::Loading;
+        snapshot_.errorMessage.clear();
+        hasLoadedTrack_ = false;
+        confirmedLiked_ = false;
+        snapshotGeneration_ = 0;
+        ++snapshot_.revision;
+    }
+
+    uid_.clear();
+    sessionInitialized_ = false;
+    needsRecovery_ = false;
+    authFailed_ = false;
+    queue_.clear();
+    currentTrack_ = {};
+    hasCurrentTrack_ = false;
+    trackGeneration_ = 0;
+    lastFetchedTrackId_.clear();
+    lastSkippedTrackId_.clear();
+    lastDislikedTrackId_.clear();
+    confirmedSettings_ = WaveSettings{};
+    ResetBackoff();
+
+    auto gate = std::make_shared<CallbackGate>();
+    gate->alive = true;
+    gate->owner = this;
+    callbackGate_ = gate;
+
+    workerThread_ = std::thread(&WaveController::WorkerLoop, this);
+}
+
+void WaveController::Stop() {
+    std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex_);
+
+    if (callbackGate_) {
+        std::lock_guard<std::mutex> gateLock(callbackGate_->mutex);
+        callbackGate_->alive = false;
+        callbackGate_->owner = nullptr;
+    }
+
+    cancelFlag_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        stopRequested_ = true;
+    }
+    cv_.notify_all();
+
+    if (workerThread_.joinable()) {
+        workerThread_.join();
+    }
+
+    streamServer_.LoadTrack(nullptr, nullptr);
+    callbackGate_.reset();
+}
+
+StateSnapshot WaveController::GetSnapshot() const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return snapshot_;
+}
+
+void WaveController::RequestSkip() {
+    if (ShouldCancel()) {
+        return;
+    }
+
+    uint64_t expectedGen = 0;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (!hasLoadedTrack_ || IsFatalStationStatus(snapshot_.status)) {
+            return;
+        }
+        expectedGen = snapshotGeneration_;
+    }
+
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_ || skipPending_) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (hasLastSkipTime_ && (now - lastSkipAcceptedAt_) < skipDebounceWindow_) {
+            return;
+        }
+        skipPending_ = true;
+        hasLastSkipTime_ = true;
+        lastSkipAcceptedAt_ = now;
+        if (inBackoffWait_) {
+            retryWakeRequested_ = true;
+        }
+        commands_.push_back(Command{CommandType::Skip, expectedGen});
+    }
+    cv_.notify_one();
+}
+
+void WaveController::RequestToggleLike() {
+    if (ShouldCancel()) {
+        return;
+    }
+
+    Command cmd;
+    cmd.type = CommandType::ToggleLike;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (!hasLoadedTrack_ ||
+            snapshot_.track.id.empty() ||
+            IsFatalStationStatus(snapshot_.status)) {
+            return;
+        }
+        cmd.trackGeneration = snapshotGeneration_;
+        cmd.trackId = snapshot_.track.id;
+        cmd.previousLiked = snapshot_.track.liked;
+        cmd.desiredLiked = !snapshot_.track.liked;
+        cmd.requestSeq = ++latestLikeSeq_;
+        snapshot_.track.liked = cmd.desiredLiked;
+        if (cmd.desiredLiked) {
+            snapshot_.track.disliked = false;
+        }
+        ++snapshot_.revision;
+    }
+
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_) {
+            return;
+        }
+        commands_.push_back(std::move(cmd));
+    }
+    cv_.notify_one();
+}
+
+void WaveController::RequestDislike() {
+    if (ShouldCancel()) {
+        return;
+    }
+
+    Command cmd;
+    cmd.type = CommandType::Dislike;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (!hasLoadedTrack_ ||
+            snapshot_.track.id.empty() ||
+            IsFatalStationStatus(snapshot_.status)) {
+            return;
+        }
+        cmd.trackGeneration = snapshotGeneration_;
+        cmd.trackId = snapshot_.track.id;
+        snapshot_.track.disliked = true;
+        snapshot_.track.liked = false;
+        ++snapshot_.revision;
+    }
+
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_ || dislikePending_) {
+            return;
+        }
+        dislikePending_ = true;
+        if (inBackoffWait_) {
+            retryWakeRequested_ = true;
+        }
+        commands_.push_back(std::move(cmd));
+    }
+    cv_.notify_one();
+}
+
+void WaveController::RequestSetWaveSettings(const WaveSettings& settings) {
+    if (ShouldCancel()) {
+        return;
+    }
+    if (!IsValidWaveSettings(settings)) {
+        LogWarn("WaveController rejected invalid WaveSettings");
+        return;
+    }
+
+    Command cmd;
+    cmd.type = CommandType::SetWaveSettings;
+    cmd.settings = settings;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (IsFatalStationStatus(snapshot_.status)) {
+            return;
+        }
+        cmd.requestSeq = ++latestSettingsSeq_;
+        snapshot_.settings = settings;
+        ++snapshot_.revision;
+    }
+
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_) {
+            return;
+        }
+        if (inBackoffWait_) {
+            retryWakeRequested_ = true;
+        }
+        commands_.push_back(std::move(cmd));
+    }
+    cv_.notify_one();
+}
+
+void WaveController::SetStationActive(bool active) {
+    std::lock_guard<std::mutex> pauseLock(pauseMutex_);
+    bool shouldPause = false;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        const StatusCode targetLoadedStatus = ComputeActiveOrPausedStatus(active);
+        const bool statusNeedsSync =
+            hasLoadedTrack_ &&
+            (snapshot_.status == StatusCode::Ready || snapshot_.status == StatusCode::Paused) &&
+            snapshot_.status != targetLoadedStatus;
+        if (snapshot_.stationActive != active || statusNeedsSync) {
+            snapshot_.stationActive = active;
+            if (hasLoadedTrack_ &&
+                (snapshot_.status == StatusCode::Ready || snapshot_.status == StatusCode::Paused)) {
+                snapshot_.status = targetLoadedStatus;
+            }
+            ++snapshot_.revision;
+        }
+        shouldPause = config_.pauseWhenInactive && !snapshot_.stationActive;
+    }
+    if (config_.pauseWhenInactive) {
+        streamServer_.SetPaused(shouldPause);
+    }
+}
+
+void WaveController::NotifyTrackEnded(uint64_t trackGen) {
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_) {
+            return;
+        }
+        commands_.push_back(Command{CommandType::TrackEnded, trackGen});
+    }
+    cv_.notify_one();
+}
+
+bool WaveController::ShouldCancel() const {
+    return cancelFlag_.load(std::memory_order_acquire);
+}
+
+void WaveController::ResetBackoff() {
+    currentBackoff_ = kInitialBackoff;
+}
+
+void WaveController::WaitWithBackoff() {
+    const auto delay = currentBackoff_;
+    currentBackoff_ = std::min(kMaxBackoff, currentBackoff_ * 2);
+
+    std::unique_lock<std::mutex> queueLock(queueMutex_);
+    inBackoffWait_ = true;
+    retryWakeRequested_ = false;
+    cv_.wait_for(queueLock, delay, [&]() {
+        return stopRequested_ || retryWakeRequested_;
+    });
+    inBackoffWait_ = false;
+    retryWakeRequested_ = false;
+}
+
+bool WaveController::SendFeedbackChecked(
+    std::string_view type,
+    std::string_view trackIdWithAlbum,
+    std::string_view batchId,
+    double playedSeconds,
+    bool& outAuthError) {
+    outAuthError = false;
+    const auto res =
+        client_->SendFeedback(type, trackIdWithAlbum, batchId, playedSeconds, cancelFlag_);
+    if (res.cancelled || ShouldCancel()) {
+        return false;
+    }
+    if (!res.Ok()) {
+        if (res.errorStatus == StatusCode::AuthError) {
+            outAuthError = true;
+            SetAuthErrorState(res.errorMessage);
+            return false;
+        }
+        LogWarn(std::string("WaveController failed to send feedback: ") + std::string(type));
+    }
+    return true;
+}
+
+void WaveController::WorkerLoop() {
+    try {
+        while (true) {
+            if (ShouldCancel()) {
+                break;
+            }
+
+            if (authFailed_) {
+                std::unique_lock<std::mutex> queueLock(queueMutex_);
+                cv_.wait(queueLock, [&]() { return stopRequested_; });
+                break;
+            }
+
+            if (!sessionInitialized_) {
+                if (!InitializeSession()) {
+                    if (ShouldCancel() || authFailed_) {
+                        continue;
+                    }
+                    WaitWithBackoff();
+                    continue;
+                }
+                ResetBackoff();
+                PrefetchNextTrack();
+            }
+
+            if (needsRecovery_) {
+                WaitWithBackoff();
+                if (ShouldCancel()) {
+                    break;
+                }
+                {
+                    std::unique_lock<std::mutex> queueLock(queueMutex_);
+                    while (!commands_.empty() && !ShouldCancel() && !authFailed_) {
+                        Command pendingCmd = std::move(commands_.front());
+                        commands_.pop_front();
+                        queueLock.unlock();
+                        ProcessCommand(pendingCmd);
+                        queueLock.lock();
+                    }
+                }
+                if (!ShouldCancel() && !authFailed_ && needsRecovery_) {
+                    if (AdvanceToNextTrack()) {
+                        needsRecovery_ = false;
+                        ResetBackoff();
+                        RefillQueueIfNeeded();
+                        PrefetchNextTrack();
+                    }
+                }
+                continue;
+            }
+
+            Command cmd;
+            bool hasCmd = false;
+            {
+                std::unique_lock<std::mutex> queueLock(queueMutex_);
+                cv_.wait(queueLock, [&]() { return stopRequested_ || !commands_.empty(); });
+                if (stopRequested_) {
+                    break;
+                }
+                if (!commands_.empty()) {
+                    cmd = std::move(commands_.front());
+                    commands_.pop_front();
+                    hasCmd = true;
+                }
+            }
+
+            if (hasCmd) {
+                ProcessCommand(cmd);
+            }
+        }
+    } catch (const std::exception& e) {
+        LogError(std::string("WaveController worker exception: ") + e.what());
+    } catch (...) {
+        LogError("WaveController worker unknown exception");
+    }
+}
+
+bool WaveController::InitializeSession() {
+    if (uid_.empty()) {
+        const auto statusRes = client_->GetAccountStatus(cancelFlag_);
+        if (statusRes.cancelled || ShouldCancel()) {
+            return false;
+        }
+        if (!statusRes.Ok()) {
+            if (statusRes.errorStatus == StatusCode::AuthError) {
+                SetAuthErrorState(statusRes.errorMessage);
+                return false;
+            }
+            SetNetworkErrorState(statusRes.errorMessage);
+            return false;
+        }
+        uid_ = statusRes.value->uid;
+    }
+
+    if (queue_.empty()) {
+        const DownloadOutcome batchOutcome = FetchBatchIntoQueue("", true);
+        if (batchOutcome != DownloadOutcome::Loaded) {
+            return false;
+        }
+
+        const std::string initialBatchId = queue_.front().batchId;
+        bool authErr = false;
+        if (!SendFeedbackChecked("radioStarted", "", initialBatchId, 0.0, authErr)) {
+            return false;
+        }
+    }
+
+    if (!AdvanceToNextTrack()) {
+        return false;
+    }
+
+    sessionInitialized_ = true;
+    return true;
+}
+
+void WaveController::ProcessCommand(const Command& cmd) {
+    switch (cmd.type) {
+    case CommandType::Skip:
+        HandleSkip(cmd);
+        break;
+    case CommandType::Dislike:
+        HandleDislike(cmd);
+        break;
+    case CommandType::ToggleLike:
+        HandleToggleLike(cmd);
+        break;
+    case CommandType::SetWaveSettings:
+        HandleSetWaveSettings(cmd);
+        break;
+    case CommandType::TrackEnded:
+        HandleTrackEnded(cmd);
+        break;
+    }
+}
+
+void WaveController::HandleSkip(const Command& cmd) {
+    bool didSkip = false;
+
+    if (hasCurrentTrack_ && cmd.trackGeneration == trackGeneration_) {
+        if (currentTrack_.info.id != lastSkippedTrackId_) {
+            lastSkippedTrackId_ = currentTrack_.info.id;
+            const double playedSec = streamServer_.CurrentPlayedSeconds();
+            bool authErr = false;
+            if (!SendFeedbackChecked(
+                    "skip",
+                    FormatTrackIdWithAlbum(currentTrack_.info),
+                    currentTrack_.batchId,
+                    playedSec,
+                    authErr)) {
+                std::lock_guard<std::mutex> queueLock(queueMutex_);
+                skipPending_ = false;
+                return;
+            }
+        }
+
+        hasCurrentTrack_ = false;
+        if (AdvanceToNextTrack()) {
+            didSkip = true;
+            needsRecovery_ = false;
+            RefillQueueIfNeeded();
+            PrefetchNextTrack();
+        } else if (!ShouldCancel() && !authFailed_) {
+            needsRecovery_ = true;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (didSkip) {
+            hasLastSkipTime_ = true;
+            lastSkipAcceptedAt_ = std::chrono::steady_clock::now();
+        }
+        skipPending_ = false;
+    }
+}
+
+void WaveController::HandleDislike(const Command& cmd) {
+    if (hasCurrentTrack_ && cmd.trackGeneration == trackGeneration_) {
+        if (currentTrack_.info.id != lastDislikedTrackId_) {
+            lastDislikedTrackId_ = currentTrack_.info.id;
+            const auto dislikeRes =
+                client_->AddTrackDislike(uid_, currentTrack_.info.id, cancelFlag_);
+            if (dislikeRes.cancelled || ShouldCancel()) {
+                std::lock_guard<std::mutex> queueLock(queueMutex_);
+                dislikePending_ = false;
+                return;
+            }
+            if (!dislikeRes.Ok()) {
+                if (dislikeRes.errorStatus == StatusCode::AuthError) {
+                    SetAuthErrorState(dislikeRes.errorMessage);
+                    std::lock_guard<std::mutex> queueLock(queueMutex_);
+                    dislikePending_ = false;
+                    return;
+                }
+                LogWarn("WaveController AddTrackDislike failed; continuing skip");
+            }
+        }
+
+        if (currentTrack_.info.id != lastSkippedTrackId_) {
+            lastSkippedTrackId_ = currentTrack_.info.id;
+            const double playedSec = streamServer_.CurrentPlayedSeconds();
+            bool authErr = false;
+            if (!SendFeedbackChecked(
+                    "skip",
+                    FormatTrackIdWithAlbum(currentTrack_.info),
+                    currentTrack_.batchId,
+                    playedSec,
+                    authErr)) {
+                std::lock_guard<std::mutex> queueLock(queueMutex_);
+                dislikePending_ = false;
+                return;
+            }
+        }
+
+        hasCurrentTrack_ = false;
+        if (AdvanceToNextTrack()) {
+            needsRecovery_ = false;
+            RefillQueueIfNeeded();
+            PrefetchNextTrack();
+        } else if (!ShouldCancel() && !authFailed_) {
+            needsRecovery_ = true;
+        }
+    }
+
+    std::lock_guard<std::mutex> queueLock(queueMutex_);
+    dislikePending_ = false;
+}
+
+void WaveController::HandleToggleLike(const Command& cmd) {
+    if (uid_.empty() || cmd.trackId.empty()) {
+        return;
+    }
+
+    const auto res = client_->SetTrackLiked(uid_, cmd.trackId, cmd.desiredLiked, cancelFlag_);
+    if (res.cancelled || ShouldCancel()) {
+        return;
+    }
+
+    if (res.Ok()) {
+        {
+            std::lock_guard<std::mutex> stateLock(stateMutex_);
+            if (snapshotGeneration_ == cmd.trackGeneration && snapshot_.track.id == cmd.trackId) {
+                confirmedLiked_ = cmd.desiredLiked;
+            }
+        }
+        ClearTransientNetworkError();
+        return;
+    }
+
+    std::lock_guard<std::mutex> stateLock(stateMutex_);
+    if (snapshotGeneration_ == cmd.trackGeneration &&
+        snapshot_.track.id == cmd.trackId &&
+        latestLikeSeq_ == cmd.requestSeq) {
+        snapshot_.track.liked = confirmedLiked_;
+    }
+
+    if (res.errorStatus == StatusCode::AuthError) {
+        authFailed_ = true;
+        snapshot_.status = StatusCode::AuthError;
+        snapshot_.errorMessage = ResolveErrorText(res.errorMessage, kErrAuthDefault);
+        ++snapshot_.revision;
+    } else if (latestLikeSeq_ == cmd.requestSeq) {
+        snapshot_.status = StatusCode::NetworkError;
+        snapshot_.errorMessage = ResolveErrorText(res.errorMessage, kErrNetworkDefault);
+        ++snapshot_.revision;
+    }
+}
+
+void WaveController::HandleSetWaveSettings(const Command& cmd) {
+    const auto res = client_->UpdateWaveSettings(cmd.settings, cancelFlag_);
+    if (res.cancelled || ShouldCancel()) {
+        return;
+    }
+
+    if (!res.Ok()) {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (res.errorStatus == StatusCode::AuthError) {
+            authFailed_ = true;
+            snapshot_.settings = confirmedSettings_;
+            snapshot_.status = StatusCode::AuthError;
+            snapshot_.errorMessage = ResolveErrorText(res.errorMessage, kErrAuthDefault);
+            ++snapshot_.revision;
+        } else if (latestSettingsSeq_ == cmd.requestSeq) {
+            snapshot_.settings = confirmedSettings_;
+            snapshot_.status = StatusCode::NetworkError;
+            snapshot_.errorMessage = ResolveErrorText(res.errorMessage, kErrNetworkDefault);
+            ++snapshot_.revision;
+        }
+        return;
+    }
+
+    confirmedSettings_ = cmd.settings;
+    ClearTransientNetworkError();
+
+    const DownloadOutcome batchOutcome = FetchBatchIntoQueue("", true);
+    if (batchOutcome == DownloadOutcome::Loaded) {
+        if (!hasCurrentTrack_) {
+            if (AdvanceToNextTrack()) {
+                needsRecovery_ = false;
+                ResetBackoff();
+                RefillQueueIfNeeded();
+                PrefetchNextTrack();
+            } else if (!ShouldCancel() && !authFailed_) {
+                needsRecovery_ = true;
+            }
+        } else {
+            PrefetchNextTrack();
+        }
+    }
+}
+
+void WaveController::HandleTrackEnded(const Command& cmd) {
+    if (!hasCurrentTrack_ || cmd.trackGeneration != trackGeneration_) {
+        return;
+    }
+
+    if (currentTrack_.info.id != lastSkippedTrackId_) {
+        const double playedSec = streamServer_.CurrentPlayedSeconds();
+        bool authErr = false;
+        if (!SendFeedbackChecked(
+                "trackFinished",
+                FormatTrackIdWithAlbum(currentTrack_.info),
+                currentTrack_.batchId,
+                playedSec,
+                authErr)) {
+            return;
+        }
+    }
+
+    hasCurrentTrack_ = false;
+    if (AdvanceToNextTrack()) {
+        needsRecovery_ = false;
+        RefillQueueIfNeeded();
+        PrefetchNextTrack();
+    } else if (!ShouldCancel() && !authFailed_) {
+        needsRecovery_ = true;
+    }
+}
+
+bool WaveController::AdvanceToNextTrack() {
+    size_t failures = 0;
+    bool refilledDuringRecovery = false;
+
+    while (!ShouldCancel() && !authFailed_) {
+        if (queue_.empty()) {
+            if (refilledDuringRecovery) {
+                SetNetworkErrorState(kErrNetworkDefault);
+                return false;
+            }
+            refilledDuringRecovery = true;
+            const std::string anchorId =
+                !lastFetchedTrackId_.empty() ? lastFetchedTrackId_
+                                             : (currentTrack_.info.id);
+            const DownloadOutcome batchOutcome = FetchBatchIntoQueue(anchorId, false);
+            if (batchOutcome != DownloadOutcome::Loaded) {
+                return false;
+            }
+        }
+
+        QueuedTrack candidate = std::move(queue_.front());
+        queue_.pop_front();
+
+        std::shared_ptr<const SanitizedTrack> audio = std::move(candidate.audio);
+        if (!audio) {
+            const TrackDownloadResult dl = DownloadAndSanitizeTrack(candidate.info);
+            if (dl.outcome == DownloadOutcome::Cancelled) {
+                return false;
+            }
+            if (dl.outcome == DownloadOutcome::AuthError) {
+                SetAuthErrorState(dl.errorMessage);
+                return false;
+            }
+            if (dl.outcome != DownloadOutcome::Loaded) {
+                ++failures;
+                LogWarn("WaveController skipping unplayable track: " + candidate.info.id);
+                if (failures >= kMaxConsecutiveTrackFailures) {
+                    SetNetworkErrorState(dl.errorMessage);
+                    return false;
+                }
+                continue;
+            }
+            audio = dl.audio;
+        }
+
+        if (LoadTrackOntoServer(candidate, audio)) {
+            ResetBackoff();
+            return true;
+        }
+        if (ShouldCancel() || authFailed_) {
+            return false;
+        }
+        ++failures;
+        if (failures >= kMaxConsecutiveTrackFailures) {
+            SetNetworkErrorState(kErrNetworkDefault);
+            return false;
+        }
+    }
+
+    return false;
+}
+
+bool WaveController::LoadTrackOntoServer(
+    const QueuedTrack& item,
+    const std::shared_ptr<const SanitizedTrack>& audio) {
+    if (!audio || audio->frames.empty()) {
+        return false;
+    }
+
+    const uint64_t nextGen = ++trackGeneration_;
+    currentTrack_ = item;
+    currentTrack_.audio = audio;
+    hasCurrentTrack_ = true;
+
+    std::shared_ptr<CallbackGate> gate = callbackGate_;
+    streamServer_.LoadTrack(audio, [gate, nextGen]() {
+        if (!gate) {
+            return;
+        }
+        std::lock_guard<std::mutex> gateLock(gate->mutex);
+        if (gate->alive && gate->owner != nullptr) {
+            gate->owner->NotifyTrackEnded(nextGen);
+        }
+    });
+
+    bool authErr = false;
+    if (!SendFeedbackChecked(
+            "trackStarted",
+            FormatTrackIdWithAlbum(item.info),
+            item.batchId,
+            0.0,
+            authErr)) {
+        return false;
+    }
+
+    PublishLoadedTrack(item.info);
+    return true;
+}
+
+void WaveController::RefillQueueIfNeeded() {
+    if (ShouldCancel() || authFailed_ || queue_.size() > kQueueRefillThreshold) {
+        return;
+    }
+
+    const std::string anchorId =
+        !lastFetchedTrackId_.empty() ? lastFetchedTrackId_ : currentTrack_.info.id;
+
+    const auto res = client_->FetchWaveTracks(anchorId, cancelFlag_);
+    if (res.cancelled || ShouldCancel()) {
+        return;
+    }
+    if (!res.Ok()) {
+        if (res.errorStatus == StatusCode::AuthError) {
+            SetAuthErrorState(res.errorMessage);
+        } else {
+            LogWarn("WaveController background queue refill failed; keeping active playback");
+        }
+        return;
+    }
+
+    for (const auto& track : res.value->tracks) {
+        queue_.push_back(QueuedTrack{track, res.value->batchId, nullptr});
+    }
+    if (!queue_.empty()) {
+        lastFetchedTrackId_ = queue_.back().info.id;
+    }
+}
+
+void WaveController::PrefetchNextTrack() {
+    size_t failures = 0;
+    while (!ShouldCancel() && !authFailed_ && !queue_.empty()) {
+        QueuedTrack& nextItem = queue_.front();
+        if (nextItem.audio) {
+            return;
+        }
+
+        const TrackDownloadResult dl = DownloadAndSanitizeTrack(nextItem.info);
+        if (dl.outcome == DownloadOutcome::Cancelled) {
+            return;
+        }
+        if (dl.outcome == DownloadOutcome::AuthError) {
+            SetAuthErrorState(dl.errorMessage);
+            return;
+        }
+        if (dl.outcome == DownloadOutcome::Loaded) {
+            nextItem.audio = dl.audio;
+            return;
+        }
+        if (dl.outcome == DownloadOutcome::CorruptAudio) {
+            LogWarn("WaveController dropping corrupt prefetched track: " + nextItem.info.id);
+            queue_.pop_front();
+            ++failures;
+            if (failures >= kMaxConsecutiveTrackFailures) {
+                return;
+            }
+            continue;
+        }
+
+        LogWarn("WaveController prefetch download failed for track: " + nextItem.info.id);
+        return;
+    }
+}
+
+WaveController::DownloadOutcome WaveController::FetchBatchIntoQueue(
+    std::string_view lastTrackId,
+    bool resetQueue) {
+    const auto res = client_->FetchWaveTracks(lastTrackId, cancelFlag_);
+    if (res.cancelled || ShouldCancel()) {
+        return DownloadOutcome::Cancelled;
+    }
+    if (!res.Ok()) {
+        if (res.errorStatus == StatusCode::AuthError) {
+            SetAuthErrorState(res.errorMessage);
+            return DownloadOutcome::AuthError;
+        }
+        SetNetworkErrorState(res.errorMessage);
+        return DownloadOutcome::NetworkError;
+    }
+    if (res.value->tracks.empty()) {
+        LogWarn("WaveController received empty wave track batch");
+        SetNetworkErrorState(kErrNetworkDefault);
+        return DownloadOutcome::NetworkError;
+    }
+
+    if (resetQueue) {
+        queue_.clear();
+    }
+    for (const auto& track : res.value->tracks) {
+        queue_.push_back(QueuedTrack{track, res.value->batchId, nullptr});
+    }
+    lastFetchedTrackId_ = queue_.back().info.id;
+    return DownloadOutcome::Loaded;
+}
+
+WaveController::TrackDownloadResult WaveController::DownloadAndSanitizeTrack(
+    const TrackInfo& track) {
+    TrackDownloadResult out;
+
+    const auto urlRes =
+        client_->ResolveTrackMp3Url(track.id, config_.preferredBitrateKbps, cancelFlag_);
+    if (urlRes.cancelled || ShouldCancel()) {
+        out.outcome = DownloadOutcome::Cancelled;
+        return out;
+    }
+    if (!urlRes.Ok()) {
+        out.outcome = (urlRes.errorStatus == StatusCode::AuthError)
+                          ? DownloadOutcome::AuthError
+                          : DownloadOutcome::NetworkError;
+        out.errorMessage = urlRes.errorMessage;
+        return out;
+    }
+
+    const auto bytesRes = client_->DownloadMp3Bytes(*urlRes.value, cancelFlag_);
+    if (bytesRes.cancelled || ShouldCancel()) {
+        out.outcome = DownloadOutcome::Cancelled;
+        return out;
+    }
+    if (!bytesRes.Ok()) {
+        out.outcome = (bytesRes.errorStatus == StatusCode::AuthError)
+                          ? DownloadOutcome::AuthError
+                          : DownloadOutcome::NetworkError;
+        out.errorMessage = bytesRes.errorMessage;
+        return out;
+    }
+
+    auto sanitized = std::make_shared<SanitizedTrack>(SanitizeMp3Buffer(*bytesRes.value));
+    if (sanitized->frames.empty()) {
+        LogWarn("WaveController sanitized MP3 contains 0 valid frames for track: " + track.id);
+        out.outcome = DownloadOutcome::CorruptAudio;
+        out.errorMessage = std::string(kErrNetworkDefault);
+        return out;
+    }
+
+    out.outcome = DownloadOutcome::Loaded;
+    out.audio = std::move(sanitized);
+    return out;
+}
+
+void WaveController::SetAuthErrorState(std::string_view message) {
+    authFailed_ = true;
+    const std::string text = ResolveErrorText(message, kErrAuthDefault);
+    LogError("WaveController authentication error: " + text);
+
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    snapshot_.status = StatusCode::AuthError;
+    snapshot_.errorMessage = text;
+    ++snapshot_.revision;
+}
+
+void WaveController::SetNetworkErrorState(std::string_view message) {
+    const std::string text = ResolveErrorText(message, kErrNetworkDefault);
+    LogWarn("WaveController network error: " + text);
+
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    snapshot_.status = StatusCode::NetworkError;
+    snapshot_.errorMessage = text;
+    ++snapshot_.revision;
+}
+
+void WaveController::PublishLoadedTrack(const TrackInfo& track) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    hasLoadedTrack_ = true;
+    confirmedLiked_ = track.liked;
+    snapshotGeneration_ = trackGeneration_;
+    snapshot_.track = track;
+    snapshot_.track.disliked = false;
+    snapshot_.errorMessage.clear();
+    snapshot_.status = ComputeActiveOrPausedStatus(snapshot_.stationActive);
+    ++snapshot_.revision;
+}
+
+void WaveController::ClearTransientNetworkError() {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (snapshot_.status == StatusCode::NetworkError || !snapshot_.errorMessage.empty()) {
+        snapshot_.errorMessage.clear();
+        if (snapshot_.status == StatusCode::NetworkError && hasLoadedTrack_) {
+            snapshot_.status = ComputeActiveOrPausedStatus(snapshot_.stationActive);
+        }
+        ++snapshot_.revision;
+    }
+}
+
+StatusCode WaveController::ComputeActiveOrPausedStatus(bool stationActive) const {
+    if (config_.pauseWhenInactive && !stationActive) {
+        return StatusCode::Paused;
+    }
+    return StatusCode::Ready;
+}
+
+void WaveController::LogInfo(std::string_view msg) const {
+    if (logger_ != nullptr) {
+        logger_->Info(msg);
+    }
+}
+
+void WaveController::LogWarn(std::string_view msg) const {
+    if (logger_ != nullptr) {
+        logger_->Warn(msg);
+    }
+}
+
+void WaveController::LogError(std::string_view msg) const {
+    if (logger_ != nullptr) {
+        logger_->Error(msg);
+    }
+}
+
+} // namespace yw
