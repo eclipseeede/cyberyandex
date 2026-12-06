@@ -1,4 +1,5 @@
 .superpowers/
+third_party/
 build/
 dist/
 **/config.json
