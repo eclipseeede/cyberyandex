@@ -57,6 +57,7 @@ endif()
 add_library(yandex_wave_core STATIC
     src/core/Config.cpp
     src/core/Logger.cpp
+    src/core/YandexProtocol.cpp
 )
 
 target_include_directories(yandex_wave_core
@@ -97,6 +98,7 @@ enable_testing()
 
 add_executable(yandex_wave_tests
     tests/test_config_logger.cpp
+    tests/test_yandex_protocol.cpp
 )
 
 target_link_libraries(yandex_wave_tests
