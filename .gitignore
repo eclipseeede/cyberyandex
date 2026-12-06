@@ -1,0 +1,8 @@
+.superpowers/
+build/
+dist/
+**/config.json
+*.log
+.vs/
+out/
+
