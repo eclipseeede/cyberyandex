@@ -1,0 +1,28 @@
+#pragma once
+
+#include "core/Types.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+namespace yw {
+
+struct Config {
+    std::string oauthToken;
+    uint16_t streamPort{47321};
+    uint32_t preferredBitrateKbps{192};
+    bool pauseWhenInactive{true};
+    std::string stationName{"Моя волна"};
+};
+
+struct ConfigLoadResult {
+    bool ok{false};
+    Config config;
+    StatusCode status{StatusCode::Ready};
+    std::string errorMessage;
+};
+
+ConfigLoadResult LoadConfigFromFile(const std::filesystem::path& path);
+
+} // namespace yw
