@@ -1,0 +1,328 @@
+module YandexWave
+
+import RadioXL.*
+
+public class YandexWavePollCallback extends DelayCallback {
+  public let sync: wref<YandexWaveRadioSync>;
+  public let generation: Int32;
+
+  public func Call() -> Void {
+    if IsDefined(this.sync) {
+      this.sync.OnPollTick(this.generation);
+    }
+  }
+}
+
+public class YandexWaveRadioSync extends ScriptableService {
+  private let m_keyRegistered: Bool;
+  private let m_stationActive: Bool;
+  private let m_generation: Int32;
+  private let m_trackKey: CName;
+  private let m_hasRevision: Bool;
+  private let m_lastRevision: Uint64;
+  private let m_lastArtist: String;
+  private let m_lastTitle: String;
+  private let m_lastStatus: Int32;
+  private let m_lastError: String;
+
+  public final static func Get() -> ref<YandexWaveRadioSync> {
+    return GameInstance.GetScriptableServiceContainer()
+      .GetService(n"YandexWave.YandexWaveRadioSync") as YandexWaveRadioSync;
+  }
+
+  private cb func OnLoad() {
+    this.m_lastStatus = -1;
+    let cb = GameInstance.GetCallbackSystem();
+    this.SetForever(cb.RegisterCallback(n"Session/Ready", this, n"OnSessionReady"));
+    this.SetForever(cb.RegisterCallback(n"RadioXL/Ready", this, n"OnRadioXLReady", true));
+    this.SetForever(cb.RegisterCallback(n"RadioXL/StationChanged", this, n"OnStationChanged"));
+    this.SetForever(cb.RegisterCallback(n"RadioXL/RadioPower", this, n"OnRadioPower"));
+  }
+
+  private cb func OnSessionReady(event: ref<GameSessionEvent>) {
+    this.EnsureKeyRegistered();
+    if this.IsPreGame() {
+      this.DeactivateStation();
+      return;
+    }
+
+    let gi = GetGameInstance();
+    let active: Bool = this.ComputeStationActive(gi);
+    if NotEquals(active, this.m_stationActive) {
+      this.m_stationActive = active;
+      YandexWaveBridge.SetStationActive(active);
+    }
+
+    if this.m_stationActive {
+      this.BeginStationPolling(gi);
+    } else {
+      this.m_generation += 1;
+      this.ResetTrackCache();
+    }
+  }
+
+  private cb func OnRadioXLReady(event: ref<RadioXLReadyEvent>) {
+    this.ResolveTrackKey();
+    if this.IsPreGame() {
+      return;
+    }
+    this.SyncStationState(GetGameInstance());
+  }
+
+  private cb func OnStationChanged(event: ref<RadioXLStationChangedEvent>) {
+    if this.IsPreGame() {
+      return;
+    }
+    this.SyncStationState(GetGameInstance());
+  }
+
+  private cb func OnRadioPower(event: ref<RadioXLRadioPowerEvent>) {
+    if this.IsPreGame() {
+      return;
+    }
+    this.SyncStationState(GetGameInstance());
+  }
+
+  public func OnPollTick(generation: Int32) -> Void {
+    if generation != this.m_generation || !this.m_stationActive || this.IsPreGame() {
+      return;
+    }
+    let gi = GetGameInstance();
+    if !this.ComputeStationActive(gi) {
+      this.DeactivateStation();
+      return;
+    }
+    this.SyncTrackMetadata(gi);
+    this.ArmPoll(gi, generation);
+  }
+
+  private cb func OnKey(event: ref<KeyInputEvent>) {
+    if NotEquals(event.GetAction(), EInputAction.IACT_Press) {
+      return;
+    }
+    let key: EInputKey = event.GetKey();
+    if NotEquals(key, EInputKey.IK_F6) && NotEquals(key, EInputKey.IK_F7) && NotEquals(key, EInputKey.IK_F8) {
+      return;
+    }
+    if this.IsPreGame() {
+      return;
+    }
+    let gi = GetGameInstance();
+    if this.IsInMenu(gi) || !YandexWaveBridge.IsStationActive() {
+      return;
+    }
+
+    let status: Int32 = YandexWaveBridge.GetStatusCode();
+    let hasTrack: Bool = StrLen(YandexWaveBridge.GetTrackTitle()) > 0 || StrLen(YandexWaveBridge.GetTrackArtist()) > 0;
+    let blockedMsg: String = this.ActionErrorText(status, hasTrack);
+
+    if Equals(key, EInputKey.IK_F6) {
+      let wasLiked: Bool = YandexWaveBridge.IsLiked();
+      YandexWaveBridge.ToggleLike();
+      let nowLiked: Bool = YandexWaveBridge.IsLiked();
+      if NotEquals(nowLiked, wasLiked) {
+        YandexWaveHudToast.ShowAction(gi, nowLiked ? "Моя волна — ♥ Лайк" : "Моя волна — Лайк снят");
+      } else if StrLen(blockedMsg) > 0 {
+        YandexWaveHudToast.ShowAction(gi, blockedMsg);
+      } else {
+        YandexWaveHudToast.ShowAction(gi, nowLiked ? "Моя волна — ♥ Лайк" : "Моя волна — Лайк снят");
+      }
+      return;
+    }
+
+    if Equals(key, EInputKey.IK_F7) {
+      YandexWaveBridge.Dislike();
+      YandexWaveHudToast.ShowAction(gi, StrLen(blockedMsg) > 0 ? blockedMsg : "Моя волна — ✕ Дизлайк (пропуск)");
+      return;
+    }
+
+    if Equals(key, EInputKey.IK_F8) {
+      YandexWaveBridge.Skip();
+      YandexWaveHudToast.ShowAction(gi, StrLen(blockedMsg) > 0 ? blockedMsg : "Моя волна — ⏭ Следующий трек");
+    }
+  }
+
+  private func ActionErrorText(status: Int32, hasTrack: Bool) -> String {
+    let isFatalError: Bool = status == 2 || status == 3 || status == 4;
+    if !isFatalError && hasTrack {
+      return "";
+    }
+    let errMsg: String = YandexWaveBridge.GetErrorMessage();
+    let detail: String = isFatalError && StrLen(errMsg) > 0 ? errMsg : YandexWaveLabels.StatusLabel(status);
+    return "Моя волна — " + detail;
+  }
+
+  private func SetForever(handler: ref<CallbackSystemHandler>) -> Void {
+    if IsDefined(handler) {
+      handler.SetLifetime(CallbackLifetime.Forever);
+    }
+  }
+
+  private func EnsureKeyRegistered() -> Void {
+    if this.m_keyRegistered {
+      return;
+    }
+    this.m_keyRegistered = true;
+    this.SetForever(GameInstance.GetCallbackSystem().RegisterCallback(n"Input/Key", this, n"OnKey", true));
+  }
+
+  private func IsPreGame() -> Bool {
+    let reqs = GameInstance.GetSystemRequestsHandler();
+    return IsDefined(reqs) && reqs.IsPreGame();
+  }
+
+  private func IsInMenu(gi: GameInstance) -> Bool {
+    let defs = GetAllBlackboardDefs();
+    let boards = GameInstance.GetBlackboardSystem(gi);
+    let ui = boards.Get(defs.UI_System);
+    if IsDefined(ui) && ui.GetBool(defs.UI_System.IsInMenu) {
+      return true;
+    }
+    let photo = boards.Get(defs.PhotoMode);
+    if IsDefined(photo) && photo.GetBool(defs.PhotoMode.IsActive) {
+      return true;
+    }
+    return false;
+  }
+
+  private func ComputeStationActive(gi: GameInstance) -> Bool {
+    let deck = RadioXLDeck.Get();
+    if !IsDefined(deck) {
+      return false;
+    }
+    let r = deck.Receiver(gi);
+    if !r.IsValid() {
+      return false;
+    }
+    if Equals(RadioXLEvents.KindOf(gi, r), RadioXLReceiverKind.None) {
+      return false;
+    }
+    return Equals(r.station.name, YandexWaveLabels.StationCName());
+  }
+
+  private func SyncStationState(gi: GameInstance) -> Void {
+    let active: Bool = this.ComputeStationActive(gi);
+    if Equals(active, this.m_stationActive) {
+      return;
+    }
+    if active {
+      this.m_stationActive = true;
+      YandexWaveBridge.SetStationActive(true);
+      this.BeginStationPolling(gi);
+    } else {
+      this.DeactivateStation();
+    }
+  }
+
+  private func BeginStationPolling(gi: GameInstance) -> Void {
+    this.m_generation += 1;
+    this.ResetTrackCache();
+    this.SyncTrackMetadata(gi);
+    this.ArmPoll(gi, this.m_generation);
+  }
+
+  private func DeactivateStation() -> Void {
+    this.m_generation += 1;
+    this.ResetTrackCache();
+    if this.m_stationActive {
+      this.m_stationActive = false;
+      YandexWaveBridge.SetStationActive(false);
+    }
+  }
+
+  private func ResetTrackCache() -> Void {
+    this.m_hasRevision = false;
+    this.m_lastRevision = 0ul;
+    this.m_lastArtist = "";
+    this.m_lastTitle = "";
+    this.m_lastStatus = -1;
+    this.m_lastError = "";
+  }
+
+  private func ResolveTrackKey() -> CName {
+    if IsNameValid(this.m_trackKey) {
+      return this.m_trackKey;
+    }
+    let target: CName = YandexWaveLabels.StationCName();
+    let count: Int32 = RadioXL_StationCount();
+    let i: Int32 = 0;
+    while i < count {
+      if Equals(RadioXL_StationName(i), target) {
+        if RadioXL_StationTrackCount(i) > 0 {
+          this.m_trackKey = RadioXL_StationTrackKey(i, 0);
+        }
+        return this.m_trackKey;
+      }
+      i += 1;
+    }
+    return n"";
+  }
+
+  private func SyncTrackMetadata(gi: GameInstance) -> Void {
+    let rev: Uint64 = YandexWaveBridge.GetStateRevision();
+    if this.m_hasRevision && rev == this.m_lastRevision {
+      return;
+    }
+    this.m_hasRevision = true;
+    this.m_lastRevision = rev;
+
+    let trackKey: CName = this.ResolveTrackKey();
+    let artist: String = YandexWaveBridge.GetTrackArtist();
+    let title: String = YandexWaveBridge.GetTrackTitle();
+    let status: Int32 = YandexWaveBridge.GetStatusCode();
+    let errMsg: String = YandexWaveBridge.GetErrorMessage();
+
+    let trackChanged: Bool = NotEquals(artist, this.m_lastArtist) || NotEquals(title, this.m_lastTitle);
+    let hasTrack: Bool = StrLen(artist) > 0 || StrLen(title) > 0;
+
+    if hasTrack {
+      if trackChanged {
+        this.m_lastArtist = artist;
+        this.m_lastTitle = title;
+        this.m_lastStatus = status;
+        this.m_lastError = errMsg;
+        YandexWaveHudToast.ShowTrack(gi, trackKey, artist, title);
+      } else {
+        this.m_lastStatus = status;
+        this.m_lastError = errMsg;
+      }
+      return;
+    }
+
+    this.m_lastArtist = artist;
+    this.m_lastTitle = title;
+
+    let isErrorStatus: Bool = status == 2 || status == 3 || status == 4;
+    if isErrorStatus {
+      let displayError: String = StrLen(errMsg) > 0 ? errMsg : YandexWaveLabels.StatusLabel(status);
+      if status != this.m_lastStatus || NotEquals(displayError, this.m_lastError) {
+        this.m_lastStatus = status;
+        this.m_lastError = displayError;
+        if IsNameValid(trackKey) {
+          RadioXL_SetText(NameToString(trackKey), displayError);
+        }
+        RadioXLNotify.Line(gi, "Моя волна\n" + displayError);
+      }
+      return;
+    }
+
+    if status != this.m_lastStatus {
+      this.m_lastStatus = status;
+      this.m_lastError = errMsg;
+      if IsNameValid(trackKey) {
+        RadioXL_SetText(NameToString(trackKey), YandexWaveLabels.StatusLabel(status));
+      }
+    }
+  }
+
+  private func ArmPoll(gi: GameInstance, generation: Int32) -> Void {
+    let delay = GameInstance.GetDelaySystem(gi);
+    if !IsDefined(delay) {
+      return;
+    }
+    let cb = new YandexWavePollCallback();
+    cb.sync = this;
+    cb.generation = generation;
+    delay.DelayCallback(cb, 0.4, false);
+  }
+}
