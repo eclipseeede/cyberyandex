@@ -138,6 +138,8 @@ public class YandexWaveRadioPanel extends IScriptable {
   private let m_proceedAt: Float;
   private let m_proceedHeld: Bool;
   private let m_swallowCancelRelease: Bool;
+  private let m_swallowLeftVolume: Bool;
+  private let m_swallowLeftVolumeAt: Float;
 
   public func Build(owner: ref<VehicleRadioPopupGameController>) -> Void {
     this.m_owner = owner;
@@ -349,7 +351,7 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
     this.m_focused = true;
     this.m_swallowCancelRelease = false;
-    this.m_proceedHeld = false;
+    this.m_swallowLeftVolume = false;
     this.m_focusRow = Clamp(this.m_focusRow, 0, 3);
     this.m_focusCol = Clamp(this.m_focusCol, 0, this.RowLength(this.m_focusRow) - 1);
 
@@ -364,7 +366,6 @@ public class YandexWaveRadioPanel extends IScriptable {
 
   public func ExitPanelFocus() -> Void {
     this.m_focused = false;
-    this.m_proceedHeld = false;
     let ts: ref<TimeSystem> = GameInstance.GetTimeSystem(this.SafeGameInstance());
     if IsDefined(ts) {
       ts.UnsetTimeDilation(n"YandexWaveMenu");
@@ -377,7 +378,9 @@ public class YandexWaveRadioPanel extends IScriptable {
   public func Shutdown() -> Void {
     this.m_closed = true;
     this.m_visible = false;
+    this.m_proceedHeld = false;
     this.m_swallowCancelRelease = false;
+    this.m_swallowLeftVolume = false;
     this.StopPolling();
     if IsDefined(this.m_root) {
       this.m_root.SetVisible(false);
@@ -491,6 +494,21 @@ public class YandexWaveRadioPanel extends IScriptable {
       return true;
     }
 
+    // `proceed` (Enter/F/Pad A) shares bindings with `click`; track it in both List and Focus
+    // modes so a resting mouse cursor over a panel button cannot fire an unintended click.
+    if Equals(name, n"proceed") {
+      this.m_proceedAt = this.Now();
+      if press {
+        this.m_proceedHeld = true;
+        if this.m_focused {
+          this.ActivateCell(this.m_focusRow, this.m_focusCol);
+        }
+      } else if Equals(type, gameinputActionType.BUTTON_RELEASED) {
+        this.m_proceedHeld = false;
+      }
+      return this.m_focused;
+    }
+
     if !this.m_focused {
       if Equals(name, n"popup_moveRight") {
         if press {
@@ -498,12 +516,29 @@ public class YandexWaveRadioPanel extends IScriptable {
         }
         return true;
       }
-      // On gamepad, D-Pad Right fires both `popup_moveRight` and `radio_volume_up`.
+      // On keyboard/gamepad, Right Arrow and D-Pad Right fire both `popup_moveRight` and `radio_volume_up`.
       if Equals(name, n"radio_volume_up") {
         let keys: array<Int32> = ListenerAction.GetKey(action);
-        if ArrayContains(keys, EnumInt(EInputKey.IK_Pad_DigitRight)) {
+        if ArrayContains(keys, EnumInt(EInputKey.IK_Pad_DigitRight))
+          || ArrayContains(keys, EnumInt(EInputKey.IK_Right)) {
           return true;
         }
+      }
+      // Exiting focus via `popup_moveLeft` (`IK_Left` / `IK_Pad_DigitLeft`) at col 0 must swallow the
+      // paired `radio_volume_down` press/repeat/release while keeping `IK_A` active in List mode.
+      if Equals(name, n"radio_volume_down") && this.m_swallowLeftVolume {
+        let keys: array<Int32> = ListenerAction.GetKey(action);
+        if ArrayContains(keys, EnumInt(EInputKey.IK_A)) {
+          return false;
+        }
+        if press && this.Now() - this.m_swallowLeftVolumeAt >= 0.15 {
+          this.m_swallowLeftVolume = false;
+          return false;
+        }
+        if Equals(type, gameinputActionType.BUTTON_RELEASED) {
+          this.m_swallowLeftVolume = false;
+        }
+        return true;
       }
       return false;
     }
@@ -527,6 +562,8 @@ public class YandexWaveRadioPanel extends IScriptable {
           }
         } else if press {
           this.ExitPanelFocus();
+          this.m_swallowLeftVolume = true;
+          this.m_swallowLeftVolumeAt = this.Now();
           this.PlayNavSound();
         }
         return true;
@@ -538,15 +575,6 @@ public class YandexWaveRadioPanel extends IScriptable {
       case n"radio_volume_down":
       case n"radio_volume_up":
       case n"mouse_wheel":
-        return true;
-      case n"proceed":
-        this.m_proceedAt = this.Now();
-        if press {
-          this.m_proceedHeld = true;
-          this.ActivateCell(this.m_focusRow, this.m_focusCol);
-        } else if Equals(type, gameinputActionType.BUTTON_RELEASED) {
-          this.m_proceedHeld = false;
-        }
         return true;
     }
 
