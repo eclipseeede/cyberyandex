@@ -1,0 +1,14 @@
+{
+  "name": "radio_station_yandex_wave",
+  "frequency": 104.9,
+  "displayName": "Моя волна",
+  "icon": "yandex_wave_logo",
+  "atlas": "yandex_wave\\gui\\yandex_wave_icon.inkatlas",
+  "news": false,
+  "tracks": [
+    {
+      "url": "http://127.0.0.1:47321/stream.mp3",
+      "title": "Моя волна"
+    }
+  ]
+}
