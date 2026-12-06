@@ -143,12 +143,13 @@ public class YandexWaveRadioSync extends ScriptableService {
   }
 
   private func ActionErrorText(status: Int32, hasTrack: Bool) -> String {
-    let isFatalError: Bool = status == 2 || status == 3 || status == 4;
-    if !isFatalError && hasTrack {
+    let isFatalAuth: Bool = status == 2 || status == 3;
+    if !isFatalAuth && hasTrack {
       return "";
     }
     let errMsg: String = YandexWaveBridge.GetErrorMessage();
-    let detail: String = isFatalError && StrLen(errMsg) > 0 ? errMsg : YandexWaveLabels.StatusLabel(status);
+    let isErrorStatus: Bool = isFatalAuth || status == 4;
+    let detail: String = isErrorStatus && StrLen(errMsg) > 0 ? errMsg : YandexWaveLabels.StatusLabel(status);
     return "Моя волна — " + detail;
   }
 
@@ -274,28 +275,31 @@ public class YandexWaveRadioSync extends ScriptableService {
 
     let trackChanged: Bool = NotEquals(artist, this.m_lastArtist) || NotEquals(title, this.m_lastTitle);
     let hasTrack: Bool = StrLen(artist) > 0 || StrLen(title) > 0;
+    let isErrorStatus: Bool = status == 2 || status == 3 || status == 4;
+    let displayError: String = isErrorStatus
+      ? (StrLen(errMsg) > 0 ? errMsg : YandexWaveLabels.StatusLabel(status))
+      : "";
+    let errorChanged: Bool = isErrorStatus && (status != this.m_lastStatus || NotEquals(displayError, this.m_lastError));
 
     if hasTrack {
       if trackChanged {
         this.m_lastArtist = artist;
         this.m_lastTitle = title;
-        this.m_lastStatus = status;
-        this.m_lastError = errMsg;
         YandexWaveHudToast.ShowTrack(gi, trackKey, artist, title);
-      } else {
-        this.m_lastStatus = status;
-        this.m_lastError = errMsg;
       }
+      if errorChanged {
+        RadioXLNotify.Line(gi, "Моя волна\n" + displayError);
+      }
+      this.m_lastStatus = status;
+      this.m_lastError = isErrorStatus ? displayError : errMsg;
       return;
     }
 
     this.m_lastArtist = artist;
     this.m_lastTitle = title;
 
-    let isErrorStatus: Bool = status == 2 || status == 3 || status == 4;
     if isErrorStatus {
-      let displayError: String = StrLen(errMsg) > 0 ? errMsg : YandexWaveLabels.StatusLabel(status);
-      if status != this.m_lastStatus || NotEquals(displayError, this.m_lastError) {
+      if errorChanged {
         this.m_lastStatus = status;
         this.m_lastError = displayError;
         if IsNameValid(trackKey) {
