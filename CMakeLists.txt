@@ -59,6 +59,8 @@ add_library(yandex_wave_core STATIC
     src/core/Logger.cpp
     src/core/YandexProtocol.cpp
     src/core/YandexMusicClient.cpp
+    src/core/Mp3FrameSanitizer.cpp
+    src/core/AudioStreamServer.cpp
 )
 
 target_include_directories(yandex_wave_core
@@ -101,6 +103,7 @@ add_executable(yandex_wave_tests
     tests/test_config_logger.cpp
     tests/test_yandex_protocol.cpp
     tests/test_yandex_client.cpp
+    tests/test_mp3_and_stream_server.cpp
 )
 
 target_link_libraries(yandex_wave_tests
