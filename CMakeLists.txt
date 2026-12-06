@@ -95,7 +95,76 @@ target_link_libraries(yandex_wave_core
 )
 
 if(YANDEX_WAVE_BUILD_PLUGIN)
-    message(STATUS "YANDEX_WAVE_BUILD_PLUGIN is enabled (plugin target will be wired in Task 6).")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/RED4ext.SDK/CMakeLists.txt")
+        set(RED4EXT_HEADER_ONLY ON CACHE BOOL "" FORCE)
+        set(RED4EXT_INSTALL OFF CACHE BOOL "" FORCE)
+        add_subdirectory(
+            "${CMAKE_SOURCE_DIR}/third_party/RED4ext.SDK"
+            "${CMAKE_BINARY_DIR}/third_party/RED4ext.SDK"
+            EXCLUDE_FROM_ALL
+        )
+    else()
+        include(FetchContent)
+        FetchContent_Declare(
+            RED4ext.SDK
+            GIT_REPOSITORY https://github.com/WopsS/RED4ext.SDK.git
+            GIT_TAG 1f1db1d73d1a809c959008273ad7738eacf9c1c5
+        )
+        set(RED4EXT_HEADER_ONLY ON CACHE BOOL "" FORCE)
+        set(RED4EXT_INSTALL OFF CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(RED4ext.SDK)
+    endif()
+
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/RedLib/CMakeLists.txt")
+        add_subdirectory(
+            "${CMAKE_SOURCE_DIR}/third_party/RedLib"
+            "${CMAKE_BINARY_DIR}/third_party/RedLib"
+            EXCLUDE_FROM_ALL
+        )
+    else()
+        include(FetchContent)
+        FetchContent_Declare(
+            RedLib
+            GIT_REPOSITORY https://github.com/psiberx/cp2077-red-lib.git
+            GIT_TAG 8c038aa725bf8691076b3cda84ef49fc1272df50
+        )
+        FetchContent_MakeAvailable(RedLib)
+    endif()
+
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.25")
+        set_target_properties(RED4ext.SDK PROPERTIES SYSTEM TRUE)
+        set_target_properties(RedLib PROPERTIES SYSTEM TRUE)
+    endif()
+
+    add_library(YandexWave SHARED
+        src/plugin/YandexWaveBridge.cpp
+        src/plugin/main.cpp
+    )
+
+    set_target_properties(YandexWave PROPERTIES
+        OUTPUT_NAME "YandexWave"
+        PREFIX ""
+        SUFFIX ".dll"
+    )
+
+    target_compile_features(YandexWave PRIVATE cxx_std_20)
+
+    target_compile_definitions(YandexWave
+        PRIVATE
+            NOMINMAX
+            WIN32_LEAN_AND_MEAN
+    )
+
+    if(MSVC)
+        target_compile_options(YandexWave PRIVATE /utf-8 /W4 /external:W0)
+    endif()
+
+    target_link_libraries(YandexWave
+        PRIVATE
+            yandex_wave_core
+            RED4ext.SDK
+            RedLib
+    )
 endif()
 
 enable_testing()

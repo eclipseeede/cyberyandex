@@ -1,6 +1,7 @@
 .superpowers/
 third_party/
 build/
+build-release/
 dist/
 **/config.json
 *.log

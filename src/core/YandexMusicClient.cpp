@@ -22,6 +22,7 @@ constexpr std::wstring_view kApiHostW = L"api.music.yandex.net";
 constexpr std::string_view kDeviceHeader =
     "Os=Windows; OsVersion=10.0; Manufacturer=Unknown; Model=Unknown; "
     "ClientName=YaMusicDesktop; ClientVersion=5.0.0";
+constexpr std::string_view kClientHeader = "YandexMusicAndroid/24023621";
 constexpr std::string_view kAcceptJsonHeader = "application/json;charset=utf-8";
 
 constexpr std::string_view kErrAuthInvalid = "Токен недействителен или истёк";
@@ -851,6 +852,7 @@ std::vector<std::pair<std::string, std::string>> YandexMusicClient::BuildApiHead
     return {
         {"Authorization", "OAuth " + oauthToken_},
         {"X-Yandex-Music-Device", std::string(kDeviceHeader)},
+        {"X-Yandex-Music-Client", std::string(kClientHeader)},
         {"Accept", std::string(kAcceptJsonHeader)},
     };
 }
@@ -932,9 +934,9 @@ ApiResult<WaveBatch> YandexMusicClient::FetchWaveTracks(
 
         HttpRequest req;
         req.method = "GET";
-        req.url = std::string(kApiBaseUrl) + "/rotor/station/user:onyourwave/tracks";
+        req.url = std::string(kApiBaseUrl) + "/rotor/station/user:onyourwave/tracks?settings2=true";
         if (!lastTrackId.empty()) {
-            req.url.append("?queue=");
+            req.url.append("&queue=");
             req.url.append(EncodeUriComponent(lastTrackId));
         }
         req.headers = BuildApiHeaders();

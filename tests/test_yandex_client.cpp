@@ -126,12 +126,15 @@ TEST_CASE("AuthHeaders_AreAttachedToApiCalls_ButNotCdnDownloads", "[YandexClient
     yw::YandexMusicClient client(token, backend, &logger);
     std::atomic<bool> cancel{false};
 
-    SECTION("API calls attach OAuth, device, and Accept headers") {
+    SECTION("API calls attach OAuth, device, client, and Accept headers and settings2=true on wave tracks") {
         backend->handler = [](const yw::HttpRequest& req, const std::atomic<bool>&) -> yw::HttpResponse {
             if (req.url == "https://api.music.yandex.net/account/status") {
                 return { 200, ToBytes(R"({"result":{"account":{"uid":"100500"},"plus":{"hasPlus":true}}})"), false, false, {} };
             }
-            if (req.url == "https://api.music.yandex.net/rotor/station/user:onyourwave/tracks?queue=555") {
+            if (req.url == "https://api.music.yandex.net/rotor/station/user:onyourwave/tracks?settings2=true") {
+                return { 200, ToBytes(R"({"result":{"batchId":"b-0","sequence":[{"type":"track","track":{"id":"776","title":"Первый","durationMs":180000,"artists":[{"name":"Артист"}],"albums":[{"id":"98"}]}}]}})"), false, false, {} };
+            }
+            if (req.url == "https://api.music.yandex.net/rotor/station/user:onyourwave/tracks?settings2=true&queue=555") {
                 return { 200, ToBytes(R"({"result":{"batchId":"b-1","sequence":[{"type":"track","track":{"id":"777","title":"Трек","durationMs":180000,"artists":[{"name":"Артист"}],"albums":[{"id":"99"}]}}]}})"), false, false, {} };
             }
             if (req.url == "https://api.music.yandex.net/rotor/station/user:onyourwave/feedback?batch-id=b-1") {
@@ -145,6 +148,12 @@ TEST_CASE("AuthHeaders_AreAttachedToApiCalls_ButNotCdnDownloads", "[YandexClient
         REQUIRE(status.value->uid == "100500");
         REQUIRE(status.value->hasPlus == true);
 
+        const auto initialTracks = client.FetchWaveTracks("", cancel);
+        REQUIRE(initialTracks.Ok());
+        REQUIRE(initialTracks.value->batchId == "b-0");
+        REQUIRE(initialTracks.value->tracks.size() == 1);
+        REQUIRE(initialTracks.value->tracks[0].id == "776");
+
         const auto tracks = client.FetchWaveTracks("555", cancel);
         REQUIRE(tracks.Ok());
         REQUIRE(tracks.value->batchId == "b-1");
@@ -155,19 +164,21 @@ TEST_CASE("AuthHeaders_AreAttachedToApiCalls_ButNotCdnDownloads", "[YandexClient
         REQUIRE(fb.Ok());
         REQUIRE(*fb.value == true);
 
-        REQUIRE(backend->requests.size() == 3);
+        REQUIRE(backend->requests.size() == 4);
         for (const auto& req : backend->requests) {
             REQUIRE(FindHeaderValue(req, "Authorization") == "OAuth " + token);
             REQUIRE(FindHeaderValue(req, "X-Yandex-Music-Device") ==
                     "Os=Windows; OsVersion=10.0; Manufacturer=Unknown; Model=Unknown; ClientName=YaMusicDesktop; ClientVersion=5.0.0");
+            REQUIRE(FindHeaderValue(req, "X-Yandex-Music-Client") == "YandexMusicAndroid/24023621");
             REQUIRE(FindHeaderValue(req, "Accept") == "application/json;charset=utf-8");
         }
 
         REQUIRE(backend->requests[0].method == "GET");
         REQUIRE(backend->requests[1].method == "GET");
-        REQUIRE(backend->requests[2].method == "POST");
-        REQUIRE(backend->requests[2].contentType == "application/json");
-        const auto fbJson = nlohmann::json::parse(backend->requests[2].body, nullptr, false);
+        REQUIRE(backend->requests[2].method == "GET");
+        REQUIRE(backend->requests[3].method == "POST");
+        REQUIRE(backend->requests[3].contentType == "application/json");
+        const auto fbJson = nlohmann::json::parse(backend->requests[3].body, nullptr, false);
         REQUIRE(fbJson.is_object());
         REQUIRE(fbJson.at("type") == "trackFinished");
         REQUIRE(fbJson.at("trackId") == "777:99");
@@ -213,8 +224,11 @@ TEST_CASE("AuthHeaders_AreAttachedToApiCalls_ButNotCdnDownloads", "[YandexClient
 
         REQUIRE(backend->requests.size() == 3);
         REQUIRE(FindHeaderValue(backend->requests[0], "Authorization") == "OAuth " + token);
+        REQUIRE(FindHeaderValue(backend->requests[0], "X-Yandex-Music-Client") == "YandexMusicAndroid/24023621");
         REQUIRE_FALSE(HasHeader(backend->requests[1], "Authorization"));
+        REQUIRE_FALSE(HasHeader(backend->requests[1], "X-Yandex-Music-Client"));
         REQUIRE_FALSE(HasHeader(backend->requests[2], "Authorization"));
+        REQUIRE_FALSE(HasHeader(backend->requests[2], "X-Yandex-Music-Client"));
     }
 
     SECTION("Manifest host lookalike does not receive OAuth header") {
