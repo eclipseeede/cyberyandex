@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <limits>
@@ -19,7 +18,7 @@ namespace yw {
 namespace {
 
 constexpr std::string_view kApiBaseUrl = "https://api.music.yandex.net";
-constexpr std::string_view kApiHost = "api.music.yandex.net";
+constexpr std::wstring_view kApiHostW = L"api.music.yandex.net";
 constexpr std::string_view kDeviceHeader =
     "Os=Windows; OsVersion=10.0; Manufacturer=Unknown; Model=Unknown; "
     "ClientName=YaMusicDesktop; ClientVersion=5.0.0";
@@ -230,6 +229,7 @@ struct ParsedUrl {
     INTERNET_PORT port{0};
     std::wstring objectPath;
     bool isHttps{false};
+    bool hasUserInfo{false};
     bool valid{false};
 };
 
@@ -244,6 +244,8 @@ ParsedUrl CrackHttpUrl(std::string_view url) {
     components.dwStructSize = sizeof(components);
     components.dwSchemeLength = static_cast<DWORD>(-1);
     components.dwHostNameLength = static_cast<DWORD>(-1);
+    components.dwUserNameLength = static_cast<DWORD>(-1);
+    components.dwPasswordLength = static_cast<DWORD>(-1);
     components.dwUrlPathLength = static_cast<DWORD>(-1);
     components.dwExtraInfoLength = static_cast<DWORD>(-1);
 
@@ -266,6 +268,7 @@ ParsedUrl CrackHttpUrl(std::string_view url) {
     result.host.assign(components.lpszHostName, components.dwHostNameLength);
     result.port = components.nPort;
     result.isHttps = (components.nScheme == INTERNET_SCHEME_HTTPS);
+    result.hasUserInfo = (components.dwUserNameLength > 0 || components.dwPasswordLength > 0);
 
     if (components.lpszUrlPath != nullptr && components.dwUrlPathLength > 0) {
         result.objectPath.assign(components.lpszUrlPath, components.dwUrlPathLength);
@@ -280,18 +283,35 @@ ParsedUrl CrackHttpUrl(std::string_view url) {
     return result;
 }
 
-bool EqualsAsciiCaseInsensitive(std::string_view a, std::string_view b) {
+template <typename CharT>
+CharT ToAsciiLower(CharT ch) {
+    if (ch >= static_cast<CharT>('A') && ch <= static_cast<CharT>('Z')) {
+        return static_cast<CharT>(ch + (static_cast<CharT>('a') - static_cast<CharT>('A')));
+    }
+    return ch;
+}
+
+template <typename CharT>
+bool EqualsAsciiCaseInsensitiveImpl(
+    std::basic_string_view<CharT> a,
+    std::basic_string_view<CharT> b) {
     if (a.size() != b.size()) {
         return false;
     }
     for (size_t i = 0; i < a.size(); ++i) {
-        const auto ca = static_cast<unsigned char>(a[i]);
-        const auto cb = static_cast<unsigned char>(b[i]);
-        if (std::tolower(ca) != std::tolower(cb)) {
+        if (ToAsciiLower(a[i]) != ToAsciiLower(b[i])) {
             return false;
         }
     }
     return true;
+}
+
+bool EqualsAsciiCaseInsensitive(std::string_view a, std::string_view b) {
+    return EqualsAsciiCaseInsensitiveImpl<char>(a, b);
+}
+
+bool EqualsWideAsciiCaseInsensitive(std::wstring_view a, std::wstring_view b) {
+    return EqualsAsciiCaseInsensitiveImpl<wchar_t>(a, b);
 }
 
 std::string BuildHeadersText(const HttpRequest& req) {
@@ -368,31 +388,11 @@ HttpResponse MakeWinHttpFailure(
 }
 
 bool IsApiMusicHost(std::string_view url) {
-    constexpr std::string_view kHttps = "https://";
-    constexpr std::string_view kHttp = "http://";
-
-    std::string_view rest;
-    if (url.size() >= kHttps.size() &&
-        EqualsAsciiCaseInsensitive(url.substr(0, kHttps.size()), kHttps)) {
-        rest = url.substr(kHttps.size());
-    } else if (url.size() >= kHttp.size() &&
-               EqualsAsciiCaseInsensitive(url.substr(0, kHttp.size()), kHttp)) {
-        rest = url.substr(kHttp.size());
-    } else {
-        return false;
-    }
-
-    if (rest.size() < kApiHost.size()) {
-        return false;
-    }
-    if (!EqualsAsciiCaseInsensitive(rest.substr(0, kApiHost.size()), kApiHost)) {
-        return false;
-    }
-    if (rest.size() == kApiHost.size()) {
-        return true;
-    }
-    const char boundary = rest[kApiHost.size()];
-    return boundary == '/' || boundary == '?' || boundary == ':';
+    const ParsedUrl parsed = CrackHttpUrl(url);
+    return parsed.valid &&
+           parsed.isHttps &&
+           !parsed.hasUserInfo &&
+           EqualsWideAsciiCaseInsensitive(parsed.host, kApiHostW);
 }
 
 bool IsSafeUriComponentChar(unsigned char ch) {
@@ -505,6 +505,9 @@ bool CheckResponseErrors(
 }
 
 std::string BytesToString(const std::vector<uint8_t>& bytes) {
+    if (bytes.empty()) {
+        return {};
+    }
     return std::string(
         reinterpret_cast<const char*>(bytes.data()),
         bytes.size());
@@ -1056,14 +1059,14 @@ ApiResult<std::vector<uint8_t>> YandexMusicClient::DownloadMp3Bytes(
         req.method = "GET";
         req.url = std::string(url);
 
-        const HttpResponse resp = ExecuteBackendRequest(req, cancel);
+        HttpResponse resp = ExecuteBackendRequest(req, cancel);
         ApiResult<std::vector<uint8_t>> errorResult;
         if (!CheckResponseErrors(resp, cancel, "CDN MP3 download", logger_, errorResult)) {
             return errorResult;
         }
 
         ApiResult<std::vector<uint8_t>> ok;
-        ok.value = resp.body;
+        ok.value = std::move(resp.body);
         ok.errorStatus = StatusCode::Ready;
         ok.httpStatus = resp.statusCode;
         return ok;

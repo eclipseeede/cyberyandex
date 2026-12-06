@@ -247,6 +247,76 @@ TEST_CASE("AuthHeaders_AreAttachedToApiCalls_ButNotCdnDownloads", "[YandexClient
         REQUIRE_FALSE(HasHeader(backend->requests[1], "Authorization"));
     }
 
+    SECTION("Plaintext http:// and URL userinfo@ bypasses do not receive OAuth header") {
+        const std::vector<std::string> bypassUrls = {
+            "http://api.music.yandex.net/info.xml",
+            "https://api.music.yandex.net:443@evil.com/info.xml",
+            "https://api.music.yandex.net@evil.com/info.xml",
+            "https://user:pass@api.music.yandex.net/info.xml",
+        };
+
+        for (const auto& manifestUrl : bypassUrls) {
+            backend->requests.clear();
+            backend->handler = [&manifestUrl](const yw::HttpRequest& req, const std::atomic<bool>&) -> yw::HttpResponse {
+                if (req.url == "https://api.music.yandex.net/tracks/543210/download-info") {
+                    return {
+                        200,
+                        ToBytes(R"({"result":[{"codec":"mp3","bitrateInKbps":192,"preview":false,"downloadInfoUrl":")" + manifestUrl + R"("}]})"),
+                        false,
+                        false,
+                        {}
+                    };
+                }
+                if (req.url == manifestUrl) {
+                    return {
+                        200,
+                        ToBytes("<download-info><host>s123vla.storage.yandex.net</host><path>/rm/12345/67890.mp3</path><ts>00061234abcd</ts><s>secret_sig</s></download-info>"),
+                        false,
+                        false,
+                        {}
+                    };
+                }
+                return { 404, {}, false, false, {} };
+            };
+
+            const auto mp3Url = client.ResolveTrackMp3Url("543210", 192, cancel);
+            REQUIRE(mp3Url.Ok());
+            REQUIRE(backend->requests.size() == 2);
+            REQUIRE(FindHeaderValue(backend->requests[0], "Authorization") == "OAuth " + token);
+            REQUIRE_FALSE(HasHeader(backend->requests[1], "Authorization"));
+        }
+    }
+
+    SECTION("Genuine HTTPS api.music.yandex.net manifest receives OAuth header") {
+        backend->handler = [](const yw::HttpRequest& req, const std::atomic<bool>&) -> yw::HttpResponse {
+            if (req.url == "https://api.music.yandex.net/tracks/543210/download-info") {
+                return {
+                    200,
+                    ToBytes(R"({"result":[{"codec":"mp3","bitrateInKbps":192,"preview":false,"downloadInfoUrl":"https://API.MUSIC.YANDEX.NET:443/download-info/xml"}]})"),
+                    false,
+                    false,
+                    {}
+                };
+            }
+            if (req.url == "https://API.MUSIC.YANDEX.NET:443/download-info/xml") {
+                return {
+                    200,
+                    ToBytes("<download-info><host>s123vla.storage.yandex.net</host><path>/rm/12345/67890.mp3</path><ts>00061234abcd</ts><s>secret_sig</s></download-info>"),
+                    false,
+                    false,
+                    {}
+                };
+            }
+            return { 404, {}, false, false, {} };
+        };
+
+        const auto mp3Url = client.ResolveTrackMp3Url("543210", 192, cancel);
+        REQUIRE(mp3Url.Ok());
+        REQUIRE(backend->requests.size() == 2);
+        REQUIRE(FindHeaderValue(backend->requests[0], "Authorization") == "OAuth " + token);
+        REQUIRE(FindHeaderValue(backend->requests[1], "Authorization") == "OAuth " + token);
+    }
+
     logger.Close();
     std::ifstream in(logTmp.file, std::ios::binary);
     std::ostringstream ss;
