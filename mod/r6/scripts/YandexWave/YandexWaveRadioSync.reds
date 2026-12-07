@@ -24,14 +24,37 @@ public class YandexWaveRadioSync extends ScriptableService {
   private let m_lastTitle: String;
   private let m_lastStatus: Int32;
   private let m_lastError: String;
+  private let m_combatRadioMode: Bool;
+  private let m_savedMusicVolume: Float;
+  private let m_appliedMixOverride: Bool;
 
   public final static func Get() -> ref<YandexWaveRadioSync> {
     return GameInstance.GetScriptableServiceContainer()
       .GetService(n"YandexWave.YandexWaveRadioSync") as YandexWaveRadioSync;
   }
 
+  public func IsCombatRadioMode() -> Bool {
+    return this.m_combatRadioMode;
+  }
+
+  public func ToggleCombatRadioMode() -> Bool {
+    this.m_combatRadioMode = !this.m_combatRadioMode;
+    let gi = GetGameInstance();
+    if !this.IsPreGame() {
+      this.ApplyCombatRadioAudio(gi);
+      YandexWaveHudToast.ShowAction(
+        gi,
+        this.m_combatRadioMode
+          ? "Моя волна — Радио в бою: ВКЛ (фоновая музыка отключена)"
+          : "Моя волна — Радио в бою: ВЫКЛ"
+      );
+    }
+    return this.m_combatRadioMode;
+  }
+
   private cb func OnLoad() {
     this.m_lastStatus = -1;
+    this.m_savedMusicVolume = -1.0;
     let cb = GameInstance.GetCallbackSystem();
     this.SetForever(cb.RegisterCallback(n"Session/Ready", this, n"OnSessionReady"));
     this.SetForever(cb.RegisterCallback(n"RadioXL/Ready", this, n"OnRadioXLReady", true));
@@ -59,6 +82,7 @@ public class YandexWaveRadioSync extends ScriptableService {
       this.m_generation += 1;
       this.ResetTrackCache();
     }
+    this.ApplyCombatRadioAudio(gi);
   }
 
   private cb func OnRadioXLReady(event: ref<RadioXLReadyEvent>) {
@@ -210,6 +234,7 @@ public class YandexWaveRadioSync extends ScriptableService {
       this.m_stationActive = true;
       YandexWaveBridge.SetStationActive(true);
       this.BeginStationPolling(gi);
+      this.ApplyCombatRadioAudio(gi);
     } else {
       this.DeactivateStation();
     }
@@ -228,6 +253,49 @@ public class YandexWaveRadioSync extends ScriptableService {
     if this.m_stationActive {
       this.m_stationActive = false;
       YandexWaveBridge.SetStationActive(false);
+    }
+    this.ApplyCombatRadioAudio(GetGameInstance());
+  }
+
+  private func ApplyCombatRadioAudio(gi: GameInstance) -> Void {
+    let wantCombatRadio: Bool = this.m_combatRadioMode && this.m_stationActive && !this.IsPreGame();
+    if wantCombatRadio {
+      if !this.m_appliedMixOverride {
+        RadioXLAPI.SetMixMuted(RadioXLMix.CombatMusic, false);
+        RadioXLAPI.SetMixMuted(RadioXLMix.PoliceMusic, false);
+        this.m_appliedMixOverride = true;
+      }
+      let settings = GameInstance.GetSettingsSystem(gi);
+      if IsDefined(settings) {
+        let musicVar = settings.GetVar(n"/audio/volume", n"MusicVolume") as ConfigVarFloat;
+        if IsDefined(musicVar) {
+          let cur: Float = musicVar.GetValue();
+          if this.m_savedMusicVolume < 0.0 {
+            this.m_savedMusicVolume = cur;
+          }
+          if cur > 0.0 {
+            musicVar.SetValue(0.0);
+            settings.ConfirmChanges();
+          }
+        }
+      }
+    } else {
+      if this.m_appliedMixOverride {
+        RadioXLAPI.SetMixMuted(RadioXLMix.CombatMusic, true);
+        RadioXLAPI.SetMixMuted(RadioXLMix.PoliceMusic, true);
+        this.m_appliedMixOverride = false;
+      }
+      if this.m_savedMusicVolume >= 0.0 {
+        let settings = GameInstance.GetSettingsSystem(gi);
+        if IsDefined(settings) {
+          let musicVar = settings.GetVar(n"/audio/volume", n"MusicVolume") as ConfigVarFloat;
+          if IsDefined(musicVar) {
+            musicVar.SetValue(this.m_savedMusicVolume);
+            settings.ConfirmChanges();
+          }
+        }
+        this.m_savedMusicVolume = -1.0;
+      }
     }
   }
 

@@ -259,11 +259,12 @@ public class YandexWaveRadioPanel extends IScriptable {
     infoText.Reparent(layout);
     this.m_infoText = infoText;
 
-    // Row 0: Primary playback actions (1000 = 324 + 14 + 324 + 14 + 324)
+    // Row 0: Primary playback actions + Combat radio toggle (1000 = 240 + 12 + 240 + 12 + 240 + 12 + 244)
     let row0: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow0", 16.0);
-    this.AddButton(row0, 0, 0, "♥  Лайк", "like", 324.0, 80.0, 32, 0.0);
-    this.AddButton(row0, 0, 1, "✕  Дизлайк", "dislike", 324.0, 80.0, 32, 14.0);
-    this.AddButton(row0, 0, 2, "⏭  Скип", "skip", 324.0, 80.0, 32, 14.0);
+    this.AddButton(row0, 0, 0, "♥  Лайк", "like", 240.0, 80.0, 27, 0.0);
+    this.AddButton(row0, 0, 1, "✕  Дизлайк", "dislike", 240.0, 80.0, 27, 12.0);
+    this.AddButton(row0, 0, 2, "⏭  Скип", "skip", 240.0, 80.0, 27, 12.0);
+    this.AddButton(row0, 0, 3, "⚔  В бою", "combat", 244.0, 80.0, 27, 12.0);
 
     this.AddDivider(layout, 24.0, 20.0, new HDRColor(1.0, 1.0, 1.0, 0.14), contentW);
 
@@ -408,6 +409,11 @@ public class YandexWaveRadioPanel extends IScriptable {
         YandexWaveBridge.Dislike();
       } else if col == 2 {
         YandexWaveBridge.Skip();
+      } else if col == 3 {
+        let sync = YandexWaveRadioSync.Get();
+        if IsDefined(sync) {
+          sync.ToggleCombatRadioMode();
+        }
       }
     } else {
       let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
@@ -471,12 +477,15 @@ public class YandexWaveRadioPanel extends IScriptable {
         this.m_infoText.SetText(errMsg);
         this.m_infoText.SetTintColor(new HDRColor(0.95, 0.36, 0.36, 0.95));
       } else {
+        let sync = YandexWaveRadioSync.Get();
+        let combatTag: String = (IsDefined(sync) && sync.IsCombatRadioMode()) ? "  •  ⚔ В бою: ВКЛ" : "";
         this.m_infoText.SetText(
           YandexWaveLabels.MoodLabel(mood)
           + "  •  "
           + YandexWaveLabels.DiversityLabel(diversity)
           + "  •  "
           + YandexWaveLabels.LanguageLabel(language)
+          + combatTag
         );
         this.m_infoText.SetTintColor(new HDRColor(0.62, 0.72, 0.82, 0.95));
       }
@@ -488,6 +497,8 @@ public class YandexWaveRadioPanel extends IScriptable {
   private func UpdateVisuals() -> Void {
     let liked: Bool = YandexWaveBridge.IsLiked();
     let disliked: Bool = YandexWaveBridge.IsDisliked();
+    let sync = YandexWaveRadioSync.Get();
+    let combatMode: Bool = IsDefined(sync) && sync.IsCombatRadioMode();
     let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
     let diversity: String = this.NonEmpty(YandexWaveBridge.GetDiversity(), "default");
     let language: String = this.NonEmpty(YandexWaveBridge.GetLanguage(), "any");
@@ -497,6 +508,7 @@ public class YandexWaveRadioPanel extends IScriptable {
       if btn.row == 0 {
         if btn.col == 0 { active = liked; }
         else if btn.col == 1 { active = disliked; }
+        else if btn.col == 3 { active = combatMode; }
       } else if btn.row == 1 {
         active = Equals(btn.value, mood);
       } else if btn.row == 2 {
