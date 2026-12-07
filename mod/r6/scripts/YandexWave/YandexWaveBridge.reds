@@ -20,8 +20,13 @@ public native class YandexWaveBridge extends IScriptable {
   public static native func IsUserPaused() -> Bool;
   public static native func GetTrackElapsedSeconds() -> Int32;
   public static native func GetTrackDurationSeconds() -> Int32;
+  public static native func GetQueueCount() -> Int32;
+  public static native func GetQueueTrackTitle(index: Int32) -> String;
+  public static native func GetQueueTrackArtist(index: Int32) -> String;
+  public static native func GetQueueTrackDurationSeconds(index: Int32) -> Int32;
 
   public static native func Skip() -> Void;
+  public static native func PlayQueuedTrack(index: Int32) -> Void;
   public static native func ToggleLike() -> Void;
   public static native func Dislike() -> Void;
   public static native func SetWaveSettings(mood: String, diversity: String, language: String) -> Void;

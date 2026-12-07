@@ -263,10 +263,75 @@ int32_t YandexWaveBridge::GetTrackDurationSeconds() {
     }
 }
 
+int32_t YandexWaveBridge::GetQueueCount() {
+    try {
+        return static_cast<int32_t>(GetSnapshotOrDefault().upcomingTracks.size());
+    } catch (...) {
+        return 0;
+    }
+}
+
+Red::CString YandexWaveBridge::GetQueueTrackTitle(int32_t index) {
+    try {
+        if (index < 0) {
+            return Red::CString{};
+        }
+        const auto snap = GetSnapshotOrDefault();
+        const size_t idx = static_cast<size_t>(index);
+        if (idx >= snap.upcomingTracks.size()) {
+            return Red::CString{};
+        }
+        return ToRedString(snap.upcomingTracks[idx].title);
+    } catch (...) {
+        return Red::CString{};
+    }
+}
+
+Red::CString YandexWaveBridge::GetQueueTrackArtist(int32_t index) {
+    try {
+        if (index < 0) {
+            return Red::CString{};
+        }
+        const auto snap = GetSnapshotOrDefault();
+        const size_t idx = static_cast<size_t>(index);
+        if (idx >= snap.upcomingTracks.size()) {
+            return Red::CString{};
+        }
+        return ToRedString(snap.upcomingTracks[idx].artist);
+    } catch (...) {
+        return Red::CString{};
+    }
+}
+
+int32_t YandexWaveBridge::GetQueueTrackDurationSeconds(int32_t index) {
+    try {
+        if (index < 0) {
+            return 0;
+        }
+        const auto snap = GetSnapshotOrDefault();
+        const size_t idx = static_cast<size_t>(index);
+        if (idx >= snap.upcomingTracks.size()) {
+            return 0;
+        }
+        return static_cast<int32_t>(snap.upcomingTracks[idx].durationMs / 1000u);
+    } catch (...) {
+        return 0;
+    }
+}
+
 void YandexWaveBridge::Skip() {
     try {
         WithController([](yw::WaveController& controller) {
             controller.RequestSkip();
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::PlayQueuedTrack(int32_t index) {
+    try {
+        WithController([index](yw::WaveController& controller) {
+            controller.RequestPlayQueuedTrack(index);
         });
     } catch (...) {
     }
@@ -405,7 +470,12 @@ RTTI_DEFINE_CLASS(YandexWaveBridge, {
     RTTI_METHOD(IsUserPaused);
     RTTI_METHOD(GetTrackElapsedSeconds);
     RTTI_METHOD(GetTrackDurationSeconds);
+    RTTI_METHOD(GetQueueCount);
+    RTTI_METHOD(GetQueueTrackTitle);
+    RTTI_METHOD(GetQueueTrackArtist);
+    RTTI_METHOD(GetQueueTrackDurationSeconds);
     RTTI_METHOD(Skip);
+    RTTI_METHOD(PlayQueuedTrack);
     RTTI_METHOD(ToggleLike);
     RTTI_METHOD(Dislike);
     RTTI_METHOD(SetWaveSettings);

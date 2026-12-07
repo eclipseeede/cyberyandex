@@ -34,8 +34,13 @@ public:
     static bool IsUserPaused();
     static int32_t GetTrackElapsedSeconds();
     static int32_t GetTrackDurationSeconds();
+    static int32_t GetQueueCount();
+    static Red::CString GetQueueTrackTitle(int32_t index);
+    static Red::CString GetQueueTrackArtist(int32_t index);
+    static int32_t GetQueueTrackDurationSeconds(int32_t index);
 
     static void Skip();
+    static void PlayQueuedTrack(int32_t index);
     static void ToggleLike();
     static void Dislike();
     static void SetWaveSettings(Red::CString mood, Red::CString diversity, Red::CString language);

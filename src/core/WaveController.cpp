@@ -202,6 +202,32 @@ void WaveController::RequestSkip() {
     cv_.notify_one();
 }
 
+void WaveController::RequestPlayQueuedTrack(int32_t index) {
+    if (ShouldCancel() || index < 0) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (IsFatalStationStatus(snapshot_.status)) {
+            return;
+        }
+    }
+    Command cmd;
+    cmd.type = CommandType::PlayQueued;
+    cmd.queueIndex = index;
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_) {
+            return;
+        }
+        if (inBackoffWait_) {
+            retryWakeRequested_ = true;
+        }
+        commands_.push_back(std::move(cmd));
+    }
+    cv_.notify_one();
+}
+
 void WaveController::RequestToggleLike() {
     if (ShouldCancel()) {
         return;
@@ -508,6 +534,9 @@ void WaveController::WorkerLoop() {
                     ResetBackoff();
                 }
             }
+            if (!sessionInitialized_ && queue_.empty()) {
+                PublishQueueSnapshot();
+            }
 
             if (authFailed_) {
                 std::unique_lock<std::mutex> queueLock(queueMutex_);
@@ -630,6 +659,9 @@ void WaveController::ProcessCommand(const Command& cmd) {
     case CommandType::Skip:
         HandleSkip(cmd);
         break;
+    case CommandType::PlayQueued:
+        HandlePlayQueued(cmd);
+        break;
     case CommandType::Dislike:
         HandleDislike(cmd);
         break;
@@ -681,6 +713,40 @@ void WaveController::HandleSkip(const Command& cmd) {
 
     std::lock_guard<std::mutex> queueLock(queueMutex_);
     skipPending_ = false;
+}
+
+void WaveController::HandlePlayQueued(const Command& cmd) {
+    if (cmd.queueIndex < 0 || static_cast<size_t>(cmd.queueIndex) >= queue_.size()) {
+        return;
+    }
+
+    if (hasCurrentTrack_ && currentTrack_.info.id != lastSkippedTrackId_) {
+        lastSkippedTrackId_ = currentTrack_.info.id;
+        const double playedSec = streamServer_.CurrentPlayedSeconds();
+        bool authErr = false;
+        if (!SendFeedbackChecked(
+                "skip",
+                FormatTrackIdWithAlbum(currentTrack_.info),
+                currentTrack_.batchId,
+                playedSec,
+                authErr)) {
+            return;
+        }
+    }
+
+    for (int32_t i = 0; i < cmd.queueIndex && !queue_.empty(); ++i) {
+        queue_.pop_front();
+    }
+    PublishQueueSnapshot();
+
+    hasCurrentTrack_ = false;
+    if (AdvanceToNextTrack()) {
+        needsRecovery_ = false;
+        RefillQueueIfNeeded();
+        PrefetchNextTrack();
+    } else if (!ShouldCancel() && !authFailed_) {
+        needsRecovery_ = true;
+    }
 }
 
 void WaveController::HandleDislike(const Command& cmd) {
@@ -806,6 +872,7 @@ void WaveController::HandleSetWaveSettings(const Command& cmd) {
 
     confirmedSettings_ = cmd.settings;
     queue_.clear();
+    PublishQueueSnapshot();
     lastFetchedTrackId_.clear();
     ClearTransientNetworkError();
 
@@ -976,6 +1043,7 @@ void WaveController::RefillQueueIfNeeded() {
     if (!queue_.empty()) {
         lastFetchedTrackId_ = queue_.back().info.id;
     }
+    PublishQueueSnapshot();
 }
 
 void WaveController::PrefetchNextTrack() {
@@ -1001,6 +1069,7 @@ void WaveController::PrefetchNextTrack() {
         if (dl.outcome == DownloadOutcome::CorruptAudio) {
             LogWarn("WaveController dropping corrupt prefetched track: " + nextItem.info.id);
             queue_.pop_front();
+            PublishQueueSnapshot();
             ++failures;
             if (failures >= kMaxConsecutiveTrackFailures) {
                 return;
@@ -1041,6 +1110,7 @@ WaveController::DownloadOutcome WaveController::FetchBatchIntoQueue(
         queue_.push_back(QueuedTrack{track, res.value->batchId, nullptr});
     }
     lastFetchedTrackId_ = queue_.back().info.id;
+    PublishQueueSnapshot();
     return DownloadOutcome::Loaded;
 }
 
@@ -1121,6 +1191,12 @@ void WaveController::PublishLoadedTrack(const TrackInfo& track) {
         snapshot_.track.disliked = false;
         snapshot_.errorMessage.clear();
         snapshot_.status = ComputeActiveOrPausedStatus(snapshot_.stationActive);
+        snapshot_.upcomingTracks.clear();
+        const size_t limit = std::min<size_t>(queue_.size(), 12);
+        snapshot_.upcomingTracks.reserve(limit);
+        for (size_t i = 0; i < limit; ++i) {
+            snapshot_.upcomingTracks.push_back(queue_[i].info);
+        }
         ++snapshot_.revision;
     }
     {
@@ -1131,6 +1207,17 @@ void WaveController::PublishLoadedTrack(const TrackInfo& track) {
             debouncedTrackId_.clear();
         }
     }
+}
+
+void WaveController::PublishQueueSnapshot() {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    snapshot_.upcomingTracks.clear();
+    const size_t limit = std::min<size_t>(queue_.size(), 12);
+    snapshot_.upcomingTracks.reserve(limit);
+    for (size_t i = 0; i < limit; ++i) {
+        snapshot_.upcomingTracks.push_back(queue_[i].info);
+    }
+    ++snapshot_.revision;
 }
 
 void WaveController::ClearTransientNetworkError() {

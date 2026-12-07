@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace yw {
 
@@ -41,6 +42,7 @@ struct StateSnapshot {
     StatusCode status{StatusCode::Loading};
     std::string errorMessage;
     bool stationActive{false};
+    std::vector<TrackInfo> upcomingTracks;
 };
 
 } // namespace yw

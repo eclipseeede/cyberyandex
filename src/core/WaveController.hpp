@@ -39,6 +39,7 @@ public:
     StateSnapshot GetSnapshot() const;
 
     void RequestSkip();
+    void RequestPlayQueuedTrack(int32_t index);
     void RequestToggleLike();
     void RequestDislike();
     void RequestSetWaveSettings(const WaveSettings& settings);
@@ -54,6 +55,7 @@ public:
 private:
     enum class CommandType {
         Skip,
+        PlayQueued,
         ToggleLike,
         Dislike,
         SetWaveSettings,
@@ -68,6 +70,7 @@ private:
         bool previousLiked{false};
         WaveSettings settings;
         uint64_t requestSeq{0};
+        int32_t queueIndex{-1};
     };
 
     struct QueuedTrack {
@@ -100,6 +103,7 @@ private:
     bool InitializeSession();
     void ProcessCommand(const Command& cmd);
     void HandleSkip(const Command& cmd);
+    void HandlePlayQueued(const Command& cmd);
     void HandleDislike(const Command& cmd);
     void HandleToggleLike(const Command& cmd);
     void HandleSetWaveSettings(const Command& cmd);
@@ -126,6 +130,7 @@ private:
     void SetAuthErrorState(std::string_view message);
     void SetNetworkErrorState(std::string_view message);
     void PublishLoadedTrack(const TrackInfo& track);
+    void PublishQueueSnapshot();
     void ClearTransientNetworkError();
     StatusCode ComputeActiveOrPausedStatus(bool stationActive) const;
 

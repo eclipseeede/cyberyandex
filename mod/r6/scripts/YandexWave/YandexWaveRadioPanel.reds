@@ -93,10 +93,22 @@ public class YandexWavePanelButton extends IScriptable {
   public let value: String;
 }
 
+public class YandexWaveQueueRow extends IScriptable {
+  public let root: wref<inkCanvas>;
+  public let bg: wref<inkRectangle>;
+  public let border: ref<YandexWaveBorder>;
+  public let numText: wref<inkText>;
+  public let titleText: wref<inkText>;
+  public let artistText: wref<inkText>;
+  public let durText: wref<inkText>;
+  public let index: Int32;
+}
+
 public class YandexWaveRadioPanel extends IScriptable {
   private let m_owner: wref<VehicleRadioPopupGameController>;
   private let m_settingsRoot: wref<inkCanvas>;
   private let m_playerRoot: wref<inkCanvas>;
+  private let m_libraryRoot: wref<inkCanvas>;
 
   // Right panel (Standard Player) widgets
   private let m_statusText: wref<inkText>;
@@ -113,10 +125,19 @@ public class YandexWaveRadioPanel extends IScriptable {
   private let m_tokenBadge: wref<inkText>;
   private let m_tokenDetail: wref<inkText>;
 
+  // Library tab (My Wave Upcoming Queue) widgets
+  private let m_libCountText: wref<inkText>;
+  private let m_libNowTitle: wref<inkText>;
+  private let m_libNowArtist: wref<inkText>;
+  private let m_libNowDur: wref<inkText>;
+  private let m_libEmptyText: wref<inkText>;
+  private let m_queueRows: array<ref<YandexWaveQueueRow>>;
+
   private let m_buttons: array<ref<YandexWavePanelButton>>;
   private let m_clicks: array<ref<YandexWavePanelClick>>;
 
   private let m_visible: Bool;
+  private let m_libraryVisible: Bool;
   private let m_closed: Bool;
   private let m_hoverRow: Int32;
   private let m_hoverCol: Int32;
@@ -154,6 +175,7 @@ public class YandexWaveRadioPanel extends IScriptable {
 
     this.BuildLeftSettingsPanel(host, panelW, panelH, contentW);
     this.BuildRightPlayerPanel(host, panelW, panelH, contentW);
+    this.BuildLibraryQueuePanel(host, panelW, panelH, contentW);
 
     this.Refresh(true);
     this.UpdateVisuals();
@@ -555,30 +577,233 @@ public class YandexWaveRadioPanel extends IScriptable {
     footer.Reparent(layout);
   }
 
-  public func IsShown() -> Bool {
-    return this.m_visible && IsDefined(this.m_playerRoot) && this.m_playerRoot.IsVisible();
+  // --- LIBRARY TAB PANEL: My Wave Upcoming Track Queue ---
+  private func BuildLibraryQueuePanel(host: ref<inkCompoundWidget>, panelW: Float, panelH: Float, contentW: Float) -> Void {
+    let root: ref<inkCanvas> = this.CreatePanelFrame(host, n"yandexWaveLibraryQueuePanel", 1240.0, -80.0, panelW, panelH);
+    this.m_libraryRoot = root;
+
+    let layout: ref<inkVerticalPanel> = new inkVerticalPanel();
+    layout.SetName(n"ywLibLayout");
+    layout.SetAnchor(inkEAnchor.Fill);
+    layout.SetMargin(new inkMargin(44.0, 36.0, 44.0, 32.0));
+    layout.Reparent(root);
+
+    // Header
+    let header: ref<inkCanvas> = new inkCanvas();
+    header.SetName(n"ywLibHeader");
+    header.SetSize(new Vector2(contentW, 58.0));
+    header.Reparent(layout);
+
+    let title: ref<inkText> = this.MakeText(n"ywLibTitle", "ОЧЕРЕДЬ: МОЯ ВОЛНА", 44, n"Semi-Bold", new HDRColor(0.95, 0.24, 0.29, 1.0));
+    title.SetAnchor(inkEAnchor.CenterLeft);
+    title.SetAnchorPoint(new Vector2(0.0, 0.5));
+    title.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    title.SetVerticalAlignment(textVerticalAlignment.Center);
+    title.SetSize(new Vector2(680.0, 58.0));
+    title.Reparent(header);
+
+    let countText: ref<inkText> = this.MakeText(n"ywLibCount", "В ОЧЕРЕДИ: 0", 28, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.94));
+    countText.SetAnchor(inkEAnchor.CenterRight);
+    countText.SetAnchorPoint(new Vector2(1.0, 0.5));
+    countText.SetHorizontalAlignment(textHorizontalAlignment.Right);
+    countText.SetVerticalAlignment(textVerticalAlignment.Center);
+    countText.SetSize(new Vector2(360.0, 58.0));
+    countText.Reparent(header);
+    this.m_libCountText = countText;
+
+    this.AddDivider(layout, 12.0, 16.0, new HDRColor(0.37, 0.96, 1.0, 0.45), contentW);
+
+    // Currently Playing card
+    this.AddSectionLabel(layout, "СЕЙЧАС ИГРАЕТ", 0.0, contentW);
+
+    let nowBox: ref<inkCanvas> = new inkCanvas();
+    nowBox.SetName(n"ywLibNow");
+    nowBox.SetSize(new Vector2(contentW, 114.0));
+    nowBox.SetMargin(new inkMargin(0.0, 10.0, 0.0, 0.0));
+    nowBox.Reparent(layout);
+
+    let nowBg: ref<inkRectangle> = new inkRectangle();
+    nowBg.SetName(n"ywLibNowBg");
+    nowBg.SetAnchor(inkEAnchor.Fill);
+    nowBg.SetTintColor(new HDRColor(0.08, 0.18, 0.24, 0.92));
+    nowBg.Reparent(nowBox);
+
+    let nowBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
+    nowBorder.Build(nowBox, contentW, 114.0, 2.5, new HDRColor(0.37, 0.96, 1.0, 0.85));
+
+    let nowTitle: ref<inkText> = this.MakeText(n"ywLibNowTitle", "Моя волна", 34, n"Semi-Bold", new HDRColor(0.98, 0.99, 1.0, 1.0));
+    nowTitle.SetAnchor(inkEAnchor.TopLeft);
+    nowTitle.SetAnchorPoint(new Vector2(0.0, 0.0));
+    nowTitle.SetMargin(new inkMargin(26.0, 18.0, 150.0, 0.0));
+    nowTitle.SetSize(new Vector2(contentW - 180.0, 42.0));
+    nowTitle.SetFitToContent(false);
+    nowTitle.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    nowTitle.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
+    nowTitle.Reparent(nowBox);
+    this.m_libNowTitle = nowTitle;
+
+    let nowArtist: ref<inkText> = this.MakeText(n"ywLibNowArtist", "", 26, n"Regular", new HDRColor(0.68, 0.86, 0.96, 0.96));
+    nowArtist.SetAnchor(inkEAnchor.TopLeft);
+    nowArtist.SetAnchorPoint(new Vector2(0.0, 0.0));
+    nowArtist.SetMargin(new inkMargin(26.0, 64.0, 150.0, 0.0));
+    nowArtist.SetSize(new Vector2(contentW - 180.0, 34.0));
+    nowArtist.SetFitToContent(false);
+    nowArtist.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    nowArtist.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
+    nowArtist.Reparent(nowBox);
+    this.m_libNowArtist = nowArtist;
+
+    let nowDur: ref<inkText> = this.MakeText(n"ywLibNowDur", "LIVE", 28, n"Medium", new HDRColor(0.45, 0.98, 1.0, 0.96));
+    nowDur.SetAnchor(inkEAnchor.CenterRight);
+    nowDur.SetAnchorPoint(new Vector2(1.0, 0.5));
+    nowDur.SetMargin(new inkMargin(0.0, 0.0, 26.0, 0.0));
+    nowDur.SetSize(new Vector2(130.0, 40.0));
+    nowDur.SetFitToContent(false);
+    nowDur.SetHorizontalAlignment(textHorizontalAlignment.Right);
+    nowDur.Reparent(nowBox);
+    this.m_libNowDur = nowDur;
+
+    // Upcoming queue list (up to 8 clickable tracks)
+    this.AddSectionLabel(layout, "ДАЛЕЕ В ОЧЕРЕДИ (НАЖМИ НА ТРЕК ДЛЯ ЗАПУСКА)", 20.0, contentW);
+
+    let listBox: ref<inkCanvas> = new inkCanvas();
+    listBox.SetName(n"ywLibListBox");
+    listBox.SetSize(new Vector2(contentW, 836.0));
+    listBox.SetMargin(new inkMargin(0.0, 12.0, 0.0, 0.0));
+    listBox.Reparent(layout);
+
+    let emptyText: ref<inkText> = this.MakeText(n"ywLibEmpty", "Очередь загружается...", 30, n"Regular", new HDRColor(0.64, 0.74, 0.84, 0.92));
+    emptyText.SetAnchor(inkEAnchor.TopLeft);
+    emptyText.SetAnchorPoint(new Vector2(0.0, 0.0));
+    emptyText.SetMargin(new inkMargin(12.0, 24.0, 12.0, 0.0));
+    emptyText.SetSize(new Vector2(contentW - 24.0, 48.0));
+    emptyText.SetFitToContent(false);
+    emptyText.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    emptyText.SetVisible(false);
+    emptyText.Reparent(listBox);
+    this.m_libEmptyText = emptyText;
+
+    let qIdx: Int32 = 0;
+    while qIdx < 8 {
+      let rowBox: ref<inkCanvas> = new inkCanvas();
+      rowBox.SetName(StringToName(s"ywQRow_\(qIdx)"));
+      rowBox.SetAnchor(inkEAnchor.TopLeft);
+      rowBox.SetAnchorPoint(new Vector2(0.0, 0.0));
+      rowBox.SetMargin(new inkMargin(0.0, Cast<Float>(qIdx) * 104.0, 0.0, 0.0));
+      rowBox.SetSize(new Vector2(contentW, 94.0));
+      rowBox.SetInteractive(true);
+      rowBox.SetVisible(false);
+      rowBox.Reparent(listBox);
+
+      let rowBg: ref<inkRectangle> = new inkRectangle();
+      rowBg.SetName(n"bg");
+      rowBg.SetAnchor(inkEAnchor.Fill);
+      rowBg.SetTintColor(new HDRColor(0.075, 0.095, 0.14, 0.90));
+      rowBg.Reparent(rowBox);
+
+      let rowBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
+      rowBorder.Build(rowBox, contentW, 94.0, 1.8, new HDRColor(0.24, 0.32, 0.44, 0.72));
+
+      let numText: ref<inkText> = this.MakeText(n"num", s"0\(qIdx + 1)", 28, n"Semi-Bold", new HDRColor(0.37, 0.96, 1.0, 0.88));
+      numText.SetAnchor(inkEAnchor.CenterLeft);
+      numText.SetAnchorPoint(new Vector2(0.0, 0.5));
+      numText.SetMargin(new inkMargin(22.0, 0.0, 0.0, 0.0));
+      numText.SetSize(new Vector2(64.0, 44.0));
+      numText.SetFitToContent(false);
+      numText.SetHorizontalAlignment(textHorizontalAlignment.Left);
+      numText.Reparent(rowBox);
+
+      let qTitle: ref<inkText> = this.MakeText(n"title", "", 30, n"Semi-Bold", new HDRColor(0.95, 0.97, 1.0, 0.98));
+      qTitle.SetAnchor(inkEAnchor.TopLeft);
+      qTitle.SetAnchorPoint(new Vector2(0.0, 0.0));
+      qTitle.SetMargin(new inkMargin(96.0, 13.0, 140.0, 0.0));
+      qTitle.SetSize(new Vector2(contentW - 240.0, 36.0));
+      qTitle.SetFitToContent(false);
+      qTitle.SetHorizontalAlignment(textHorizontalAlignment.Left);
+      qTitle.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
+      qTitle.Reparent(rowBox);
+
+      let qArtist: ref<inkText> = this.MakeText(n"artist", "", 24, n"Regular", new HDRColor(0.68, 0.78, 0.88, 0.92));
+      qArtist.SetAnchor(inkEAnchor.TopLeft);
+      qArtist.SetAnchorPoint(new Vector2(0.0, 0.0));
+      qArtist.SetMargin(new inkMargin(96.0, 52.0, 140.0, 0.0));
+      qArtist.SetSize(new Vector2(contentW - 240.0, 30.0));
+      qArtist.SetFitToContent(false);
+      qArtist.SetHorizontalAlignment(textHorizontalAlignment.Left);
+      qArtist.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
+      qArtist.Reparent(rowBox);
+
+      let qDur: ref<inkText> = this.MakeText(n"dur", "", 25, n"Medium", new HDRColor(0.60, 0.72, 0.84, 0.90));
+      qDur.SetAnchor(inkEAnchor.CenterRight);
+      qDur.SetAnchorPoint(new Vector2(1.0, 0.5));
+      qDur.SetMargin(new inkMargin(0.0, 0.0, 24.0, 0.0));
+      qDur.SetSize(new Vector2(110.0, 36.0));
+      qDur.SetFitToContent(false);
+      qDur.SetHorizontalAlignment(textHorizontalAlignment.Right);
+      qDur.Reparent(rowBox);
+
+      let qr: ref<YandexWaveQueueRow> = new YandexWaveQueueRow();
+      qr.root = rowBox;
+      qr.bg = rowBg;
+      qr.border = rowBorder;
+      qr.numText = numText;
+      qr.titleText = qTitle;
+      qr.artistText = qArtist;
+      qr.durText = qDur;
+      qr.index = qIdx;
+      ArrayPush(this.m_queueRows, qr);
+
+      let qClick: ref<YandexWavePanelClick> = new YandexWavePanelClick();
+      qClick.panel = this;
+      qClick.row = 6;
+      qClick.col = qIdx;
+      ArrayPush(this.m_clicks, qClick);
+
+      rowBox.RegisterToCallback(n"OnRelease", qClick, n"OnRelease");
+      rowBox.RegisterToCallback(n"OnHoverOver", qClick, n"OnHoverOver");
+      rowBox.RegisterToCallback(n"OnHoverOut", qClick, n"OnHoverOut");
+
+      qIdx += 1;
+    }
+
+    // Bottom action row (1072 = 528 + 16 + 528)
+    let row7: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow7", 18.0);
+    this.AddButton(row7, 7, 0, "СЛЕДУЮЩИЙ ТРЕК >>", "lib_skip", 528.0, 86.0, 28, 0.0);
+    this.AddButton(row7, 7, 1, "ОБНОВИТЬ ОЧЕРЕДЬ", "lib_refresh", 528.0, 86.0, 28, 16.0);
   }
 
-  public func SetPanelVisible(show: Bool) -> Void {
+  public func IsShown() -> Bool {
+    let anyVis: Bool = (this.m_visible && IsDefined(this.m_playerRoot) && this.m_playerRoot.IsVisible())
+      || (this.m_libraryVisible && IsDefined(this.m_libraryRoot) && this.m_libraryRoot.IsVisible());
+    return anyVis;
+  }
+
+  public func SetPanelsState(showRadioportPanels: Bool, showLibraryQueue: Bool) -> Void {
     if this.m_closed {
-      show = false;
+      showRadioportPanels = false;
+      showLibraryQueue = false;
     }
-    if Equals(show, this.m_visible) {
-      if show && !this.m_hasPollDelay {
+    if Equals(showRadioportPanels, this.m_visible) && Equals(showLibraryQueue, this.m_libraryVisible) {
+      if (showRadioportPanels || showLibraryQueue) && !this.m_hasPollDelay {
         this.StartPolling();
       }
       return;
     }
 
-    this.m_visible = show;
+    this.m_visible = showRadioportPanels;
+    this.m_libraryVisible = showLibraryQueue;
+
     if IsDefined(this.m_settingsRoot) {
-      this.m_settingsRoot.SetVisible(show);
+      this.m_settingsRoot.SetVisible(showRadioportPanels);
     }
     if IsDefined(this.m_playerRoot) {
-      this.m_playerRoot.SetVisible(show);
+      this.m_playerRoot.SetVisible(showRadioportPanels);
+    }
+    if IsDefined(this.m_libraryRoot) {
+      this.m_libraryRoot.SetVisible(showLibraryQueue);
     }
 
-    if show {
+    if showRadioportPanels || showLibraryQueue {
       this.Refresh(true);
       this.UpdateVisuals();
       this.StartPolling();
@@ -589,9 +814,14 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
   }
 
+  public func SetPanelVisible(show: Bool) -> Void {
+    this.SetPanelsState(show, false);
+  }
+
   public func Shutdown() -> Void {
     this.m_closed = true;
     this.m_visible = false;
+    this.m_libraryVisible = false;
     this.m_proceedHeld = false;
     this.StopPolling();
     for btn in this.m_buttons {
@@ -599,11 +829,19 @@ public class YandexWaveRadioPanel extends IScriptable {
         btn.root.SetInteractive(false);
       }
     }
+    for qr in this.m_queueRows {
+      if IsDefined(qr.root) {
+        qr.root.SetInteractive(false);
+      }
+    }
     if IsDefined(this.m_settingsRoot) {
       this.m_settingsRoot.SetVisible(false);
     }
     if IsDefined(this.m_playerRoot) {
       this.m_playerRoot.SetVisible(false);
+    }
+    if IsDefined(this.m_libraryRoot) {
+      this.m_libraryRoot.SetVisible(false);
     }
     this.m_owner = null;
   }
@@ -614,11 +852,16 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
     this.m_hasPollDelay = false;
 
-    if !IsDefined(this.m_owner) || this.m_owner.RadioXLTabShown() != 0 {
-      this.SetPanelVisible(false);
+    if !IsDefined(this.m_owner) {
+      this.SetPanelsState(false, false);
       return;
     }
-    if !this.m_visible {
+    let tab: Int32 = this.m_owner.RadioXLTabShown();
+    if tab != 0 && tab != 1 {
+      this.SetPanelsState(false, false);
+      return;
+    }
+    if !this.m_visible && !this.m_libraryVisible {
       return;
     }
 
@@ -629,7 +872,7 @@ public class YandexWaveRadioPanel extends IScriptable {
   }
 
   public func OnButtonClick(row: Int32, col: Int32) -> Void {
-    if this.m_closed || !this.m_visible {
+    if this.m_closed || (!this.m_visible && !this.m_libraryVisible) {
       return;
     }
     let elapsed: Float = this.Now() - this.m_proceedAt;
@@ -640,7 +883,7 @@ public class YandexWaveRadioPanel extends IScriptable {
   }
 
   public func OnButtonHover(row: Int32, col: Int32, over: Bool) -> Void {
-    if this.m_closed || !this.m_visible {
+    if this.m_closed || (!this.m_visible && !this.m_libraryVisible) {
       return;
     }
     if over {
@@ -666,6 +909,19 @@ public class YandexWaveRadioPanel extends IScriptable {
   }
 
   private func ActivateCell(row: Int32, col: Int32) -> Void {
+    if row == 6 {
+      // Library tab: Play clicked queued track
+      if col >= 0 && col < YandexWaveBridge.GetQueueCount() {
+        if IsDefined(this.m_owner) {
+          this.m_owner.PlaySound(n"Button", n"OnPress");
+        }
+        YandexWaveBridge.PlayQueuedTrack(col);
+        this.Refresh(true);
+        this.UpdateVisuals();
+      }
+      return;
+    }
+
     let btn: ref<YandexWavePanelButton> = this.FindButton(row, col);
     if !IsDefined(btn) {
       return;
@@ -700,6 +956,13 @@ public class YandexWaveRadioPanel extends IScriptable {
       let sync = YandexWaveRadioSync.Get();
       if IsDefined(sync) {
         sync.ToggleCombatRadioMode();
+      }
+    } else if row == 7 {
+      // Library tab bottom actions
+      if col == 0 {
+        YandexWaveBridge.Skip();
+      } else if col == 1 {
+        YandexWaveBridge.Reconnect();
       }
     } else {
       // Left panel: Wave settings (rows 1, 2, 3)
@@ -778,8 +1041,57 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
 
     this.UpdateTokenCard(status, tokenMsg);
+    this.UpdateLibraryQueue(status, title, artist, errMsg);
     this.UpdatePlaybackBar();
     this.UpdateVisuals();
+  }
+
+  private func UpdateLibraryQueue(status: Int32, title: String, artist: String, errMsg: String) -> Void {
+    let qCount: Int32 = YandexWaveBridge.GetQueueCount();
+    let hasTrack: Bool = StrLen(title) > 0 || StrLen(artist) > 0;
+    let curDur: Int32 = YandexWaveBridge.GetTrackDurationSeconds();
+
+    if IsDefined(this.m_libCountText) {
+      this.m_libCountText.SetText(s"В ОЧЕРЕДИ: \(qCount)");
+    }
+    if IsDefined(this.m_libNowTitle) {
+      this.m_libNowTitle.SetText(hasTrack ? this.NonEmpty(title, "Моя волна") : YandexWaveLabels.StatusLabel(status));
+    }
+    if IsDefined(this.m_libNowArtist) {
+      this.m_libNowArtist.SetText(hasTrack ? this.NonEmpty(artist, "Яндекс Музыка") : (StrLen(errMsg) > 0 ? errMsg : "Яндекс Музыка"));
+    }
+    if IsDefined(this.m_libNowDur) {
+      this.m_libNowDur.SetText(curDur > 0 ? this.FormatTime(curDur) : "LIVE");
+    }
+
+    if IsDefined(this.m_libEmptyText) {
+      if qCount == 0 {
+        if (status == 2 || status == 3 || status == 4) && StrLen(errMsg) > 0 {
+          this.m_libEmptyText.SetText(errMsg);
+          this.m_libEmptyText.SetTintColor(new HDRColor(0.95, 0.36, 0.36, 0.95));
+        } else {
+          this.m_libEmptyText.SetText("Загружаю очередь треков «Моей волны»...");
+          this.m_libEmptyText.SetTintColor(new HDRColor(0.64, 0.74, 0.84, 0.92));
+        }
+        this.m_libEmptyText.SetVisible(true);
+      } else {
+        this.m_libEmptyText.SetVisible(false);
+      }
+    }
+
+    for qr in this.m_queueRows {
+      if qr.index < qCount {
+        let qt: String = YandexWaveBridge.GetQueueTrackTitle(qr.index);
+        let qa: String = YandexWaveBridge.GetQueueTrackArtist(qr.index);
+        let qd: Int32 = YandexWaveBridge.GetQueueTrackDurationSeconds(qr.index);
+        if IsDefined(qr.titleText) { qr.titleText.SetText(this.NonEmpty(qt, "Трек")); }
+        if IsDefined(qr.artistText) { qr.artistText.SetText(this.NonEmpty(qa, "Яндекс Музыка")); }
+        if IsDefined(qr.durText) { qr.durText.SetText(qd > 0 ? this.FormatTime(qd) : ""); }
+        if IsDefined(qr.root) { qr.root.SetVisible(true); }
+      } else {
+        if IsDefined(qr.root) { qr.root.SetVisible(false); }
+      }
+    }
   }
 
   private func UpdateTokenCard(status: Int32, tokenMsg: String) -> Void {
@@ -943,6 +1255,24 @@ public class YandexWaveRadioPanel extends IScriptable {
         }
       }
     }
+
+    for qr in this.m_queueRows {
+      let qHovered: Bool = this.m_hoverRow == 6 && this.m_hoverCol == qr.index;
+      if IsDefined(qr.bg) {
+        qr.bg.SetTintColor(qHovered
+          ? new HDRColor(0.14, 0.24, 0.32, 0.96)
+          : new HDRColor(0.075, 0.095, 0.14, 0.90));
+      }
+      if IsDefined(qr.border) {
+        if qHovered {
+          qr.border.SetColor(new HDRColor(0.45, 0.98, 1.0, 0.96));
+          qr.border.SetThickness(2.5);
+        } else {
+          qr.border.SetColor(new HDRColor(0.24, 0.32, 0.44, 0.72));
+          qr.border.SetThickness(1.8);
+        }
+      }
+    }
   }
 
   private func MakeText(name: CName, text: String, fontSize: Int32, style: CName, color: HDRColor) -> ref<inkText> {
@@ -1068,7 +1398,7 @@ public class YandexWaveRadioPanel extends IScriptable {
 
   private func StartPolling() -> Void {
     this.StopPolling();
-    if this.m_closed || !this.m_visible {
+    if this.m_closed || (!this.m_visible && !this.m_libraryVisible) {
       return;
     }
     this.ArmPoll();
@@ -1145,9 +1475,11 @@ private func UpdateYandexWaveVisibility() -> Void {
   if !IsDefined(this.m_yandexWavePanel) {
     return;
   }
-  let show: Bool = (this.m_yandexWavePinned || this.m_yandexWaveSelected || YandexWaveBridge.IsStationActive())
-    && this.RadioXLTabShown() == 0;
-  this.m_yandexWavePanel.SetPanelVisible(show);
+  let tab: Int32 = this.RadioXLTabShown();
+  let showRadioport: Bool = (this.m_yandexWavePinned || this.m_yandexWaveSelected || YandexWaveBridge.IsStationActive())
+    && tab == 0;
+  let showLibrary: Bool = tab == 1;
+  this.m_yandexWavePanel.SetPanelsState(showRadioport, showLibrary);
 }
 
 @wrapMethod(VehicleRadioPopupGameController)
@@ -1192,9 +1524,10 @@ protected func Select(previous: ref<inkVirtualCompoundItemController>, next: ref
 @wrapMethod(VehicleRadioPopupGameController)
 protected cb func OnAction(action: ListenerAction, consumer: ListenerActionConsumer) -> Bool {
   if IsDefined(this.m_yandexWavePanel) {
-    if this.RadioXLTabShown() != 0 {
+    let tab: Int32 = this.RadioXLTabShown();
+    if tab != 0 && tab != 1 {
       if this.m_yandexWavePanel.IsShown() {
-        this.m_yandexWavePanel.SetPanelVisible(false);
+        this.m_yandexWavePanel.SetPanelsState(false, false);
       }
     } else if this.m_yandexWavePanel.IsShown() {
       this.m_yandexWavePanel.TrackProceed(action);
