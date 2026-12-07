@@ -11,7 +11,7 @@ $DllSource = Join-Path $RepoRoot "build-release\YandexWave.dll"
 $ModSource = Join-Path $RepoRoot "mod"
 $DistDir = Join-Path $RepoRoot "dist"
 $StagingDir = Join-Path $DistDir "staging"
-$ZipPath = Join-Path $DistDir ("YandexWave-v{0}.zip" -f $Version)
+$ZipPath = Join-Path $DistDir ("CyberYandex-v{0}.zip" -f $Version)
 
 $RequiredDeliverables = @(
     "archive/pc/mod/YandexWave.archive",
@@ -52,9 +52,14 @@ $StagingPluginDir = Join-Path $StagingDir "red4ext\plugins\YandexWave"
 New-Item -ItemType Directory -Path $StagingPluginDir -Force | Out-Null
 Copy-Item -LiteralPath $DllSource -Destination (Join-Path $StagingPluginDir "YandexWave.dll") -Force
 
-$UserReadme = Join-Path $RepoRoot "docs\release\README_YandexWave.txt"
+$UserReadme = Join-Path $RepoRoot "docs\release\README_CyberYandex.txt"
 if (Test-Path -LiteralPath $UserReadme -PathType Leaf) {
-    Copy-Item -LiteralPath $UserReadme -Destination (Join-Path $StagingPluginDir "README_YandexWave.txt") -Force
+    Copy-Item -LiteralPath $UserReadme -Destination (Join-Path $StagingDir "README_CyberYandex.txt") -Force
+}
+
+$InstallerBat = Join-Path $RepoRoot "tools\Install_CyberYandex.bat"
+if (Test-Path -LiteralPath $InstallerBat -PathType Leaf) {
+    Copy-Item -LiteralPath $InstallerBat -Destination (Join-Path $StagingDir "Install_CyberYandex.bat") -Force
 }
 
 # Secret and log hygiene check in staging

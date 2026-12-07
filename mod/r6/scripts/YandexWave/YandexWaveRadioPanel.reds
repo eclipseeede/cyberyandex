@@ -1025,7 +1025,14 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
 
     if IsDefined(this.m_infoText) {
-      if (status == 2 || status == 3 || status == 4) && StrLen(errMsg) > 0 {
+      let audioBlocked: Bool = Equals(
+        RadioXLAPI.StreamState(YandexWaveLabels.StationCName()),
+        RadioXLStreamState.Blocked
+      );
+      if audioBlocked {
+        this.m_infoText.SetText("Нет звука: включи allowHttpConnections=true в AudioXL.ini");
+        this.m_infoText.SetTintColor(new HDRColor(0.95, 0.36, 0.36, 0.98));
+      } else if (status == 2 || status == 3 || status == 4) && StrLen(errMsg) > 0 {
         this.m_infoText.SetText(errMsg);
         this.m_infoText.SetTintColor(new HDRColor(0.95, 0.36, 0.36, 0.95));
       } else {
