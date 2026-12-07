@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.0"
+    [string]$Version = "1.0.0"
 )
 
 Set-StrictMode -Version Latest
@@ -51,6 +51,11 @@ foreach ($subTree in @("archive", "red4ext", "r6")) {
 $StagingPluginDir = Join-Path $StagingDir "red4ext\plugins\YandexWave"
 New-Item -ItemType Directory -Path $StagingPluginDir -Force | Out-Null
 Copy-Item -LiteralPath $DllSource -Destination (Join-Path $StagingPluginDir "YandexWave.dll") -Force
+
+$UserReadme = Join-Path $RepoRoot "docs\release\README_YandexWave.txt"
+if (Test-Path -LiteralPath $UserReadme -PathType Leaf) {
+    Copy-Item -LiteralPath $UserReadme -Destination (Join-Path $StagingPluginDir "README_YandexWave.txt") -Force
+}
 
 # Secret and log hygiene check in staging
 $ForbiddenFiles = @(Get-ChildItem -LiteralPath $StagingDir -Recurse -File | Where-Object {
@@ -113,3 +118,8 @@ foreach ($rel in $RequiredDeliverables) {
     Write-Output "  [OK] $rel"
 }
 Write-Output "Secret hygiene check: 0 config.json files, 0 *.log files."
+
+$Hash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash
+$HashPath = "$ZipPath.sha256"
+Set-Content -LiteralPath $HashPath -Value ("{0}  {1}" -f $Hash, (Split-Path -Leaf $ZipPath)) -Encoding ascii
+Write-Output "SHA256: $Hash"

@@ -1,6 +1,6 @@
 # Yandex Wave («Моя волна») — Cyberpunk 2077 2.50
 
-Нативная радиостанция **«Моя волна» (Яндекс Музыка)** для **Cyberpunk 2077 2.50** внутри процесса игры: нативный C++ плагин для RED4ext (`YandexWave.dll`) + локальный MP3-поток для RadioXL/AudioXL + встроенная панель управления в колесе радио и хоткеи на ходу (`F6` / `F7` / `F8`). Без внешнего компаньона и без CET.
+Нативная радиостанция **«Моя волна» (Яндекс Музыка)** для **Cyberpunk 2077 2.50** внутри процесса игры: нативный C++ плагин для RED4ext (`YandexWave.dll`) + локальный MP3-поток для RadioXL/AudioXL + встроенные панели в меню радио (настройки + плеер + очередь треков) и хоткеи (`F6` / `F8` / `F9`). Без внешнего компаньона и без CET.
 
 *[English Quick-Start below](#english-quick-start)*
 
@@ -22,7 +22,7 @@
 
 ## Установка
 
-### Вариант A: из релизного архива (`YandexWave-v0.1.0.zip`)
+### Вариант A: из релизного архива (`YandexWave-v1.0.0.zip`)
 
 Распакуйте содержимое архива в корневую папку `Cyberpunk 2077` (совместимо с Vortex / MO2 / ручной установкой):
 
@@ -31,7 +31,8 @@ Cyberpunk 2077/
 ├── archive/pc/mod/YandexWave.archive
 ├── red4ext/plugins/YandexWave/
 │   ├── YandexWave.dll
-│   └── config.example.json
+│   ├── config.example.json
+│   └── README_YandexWave.txt
 ├── red4ext/plugins/RadioXL/stations/YandexWave/
 │   └── station.json
 └── r6/scripts/YandexWave/
@@ -69,7 +70,15 @@ allowedHost = 127.0.0.1
 
 ## Настройка OAuth-токена (один раз)
 
-### Автоматически через helper-скрипт (рекомендуется)
+### Прямо в игре (рекомендуется)
+
+1. Откройте радио и выберите **«104.9 Моя волна»**.
+2. В левой панели **«НАСТРОЙКИ МОДА»** нажмите `ОТКРЫТЬ В БРАУЗЕРЕ`.
+3. Войдите в аккаунт Яндекс с подпиской Плюс.
+4. Скопируйте всю ссылку из адресной строки (`Ctrl+C`).
+5. Вернитесь в игру и нажмите `ВСТАВИТЬ ИЗ БУФЕРА` — токен сохранится в `config.json`, поток переподключится без перезапуска.
+
+### Через helper-скрипт
 
 Скрипт проверяет токен через `https://api.music.yandex.net/account/status`, проверяет наличие подписки Яндекс Плюс (`hasPlus == true`), не выводит токен в консоль и сохраняет `config.json`, сохраняя остальные настройки (если файл уже есть):
 
@@ -101,26 +110,23 @@ python tools/get_yandex_token.py --game-dir "C:\Games\Cyberpunk 2077"
 
 ### Меню радио (управление мышкой)
 
-1. Откройте меню радио в машине или карманном радиопорте и выберите станцию **«Моя волна» (`104.9`)**.
-2. Справа от списка станций появится полноразмерная панель (`1080×1060`) с текущим треком, исполнителем, статусом и настройками волны.
-3. Все кнопки панели управляются напрямую кликом мыши:
-   - **Действия:** `♥ Лайк`, `✕ Дизлайк`, `⏭ Скип`, **`⚔ В бою`** (оставляет радио играть во время боя/полиции и временно отключает фоновую музыку игры, возвращая громкость обратно при выключении режима или станции)
-   - **НАСТРОЕНИЕ:** `Всё`, `Бодрое`, `Весёлое`, `Спокойное`, `Грустное`
-   - **ХАРАКТЕР:** `Обычный`, `Любимое`, `Популярное`, `Незнакомое`
-   - **ЯЗЫК:** `Любой`, `Русский`, `Иностранный`
+При выборе станции **«104.9 Моя волна»** по бокам Радиопорта закрепляются две панели:
+
+- **Слева — «НАСТРОЙКИ МОДА»:** настроение (`Всё` / `Бодрое` / `Весёлое` / `Спокойное` / `Грустное`), характер (`Обычный` / `Любимое` / `Популярное` / `Незнакомое`), язык (`Любой` / `Русский` / `Иностранный`), статус токена, кнопки `ОТКРЫТЬ В БРАУЗЕРЕ` / `ВСТАВИТЬ ИЗ БУФЕРА` / `ПЕРЕПОДКЛЮЧИТЬ` и туториал.
+- **Справа — плеер:** текущий трек, эквалайзер, прогресс, `ПАУЗА` / `СЛЕДУЮЩИЙ` / `ЛАЙК` / `ОБНОВИТЬ`, тумблер **«РАДИО В БОЮ И НА ЗАДАНИЯХ»**.
+- **Вкладка `LIBRARY`:** очередь следующих треков «Моей волны»; клик по треку сразу его включает.
+
+### Режим «Радио в бою» (`F9`)
+
+Снимает все блокировки Радиопорта: бой, полиция, задания, сцены и диалоги, автосцены, клубы, безопасные зоны, звонки, меню/пауза, попапы, плавание, брейнданс, квестовые локи. Фоновая музыка игры (`MusicVolume`) обнуляется и возвращается при выключении режима или выходе из сессии.
 
 ### Быстрые хоткеи на ходу
 
-Работают во время езды и пешком (когда меню закрыты и активна станция «Моя волна»):
-
 | Клавиша | Действие |
 |---|---|
-| `F6` | Поставить / снять **♥ Лайк** текущему треку |
-| `F7` | **✕ Дизлайк** и мгновенный переход к следующему треку |
-| `F8` | **⏭ Скип** (следующий трек) |
-| `F9` | Включить / выключить **⚔ Радио в бою** (без фоновой музыки игры) |
-
-При смене трека и при нажатии `F6`/`F7`/`F8`/`F9` на экране появляется короткое нативное уведомление.
+| `F6` | Лайк / снять лайк |
+| `F8` | Следующий трек |
+| `F9` | Радио в бою и на заданиях (работает всегда) |
 
 ---
 
@@ -138,7 +144,7 @@ cmd /c '"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Buil
 # 3. Python-тесты (helper токена и .archive иконки)
 python -m unittest tests/test_token_helper.py tests/test_icon_archive.py -v
 
-# 4. Сборка релизного архива dist/YandexWave-v0.1.0.zip (проверяет отсутствие config.json и *.log)
+# 4. Сборка релизного архива dist/YandexWave-v1.0.0.zip + .sha256 (проверяет отсутствие config.json и *.log)
 powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
 ```
 
@@ -162,20 +168,15 @@ powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
 
 **Stack:** Cyberpunk 2077 `2.50` + `RED4ext v1.31.1` + `Codeware v1.21.6` + `RadioXL v0.11.0` + `AudioXL v0.11.1` + `redscript` (no CET, no RadioExt), plus an active Yandex Plus subscription.
 
-1. **Install:** Extract `YandexWave-v0.1.0.zip` into your `Cyberpunk 2077` root folder (or run `powershell -ExecutionPolicy Bypass -File tools/install_local.ps1 -GameDir "<Cyberpunk 2077>"` from a built repo; existing `config.json` is never overwritten).
+1. **Install:** Extract `YandexWave-v1.0.0.zip` into your `Cyberpunk 2077` root folder (or use Vortex / MO2).
 2. **Allow local AudioXL stream:** Edit `red4ext/plugins/AudioXL/AudioXL.ini` and ensure:
    ```ini
    [Network]
    allowHttpConnections = true
    allowedHost = 127.0.0.1
    ```
-3. **Configure OAuth token (once):** Run:
-   ```powershell
-   python tools/get_yandex_token.py --game-dir "C:\Games\Cyberpunk 2077"
-   ```
-   (Prompts securely via `getpass` or accepts `--token-file`, validates against `/account/status` with `hasPlus == true`, and writes `red4ext/plugins/YandexWave/config.json` without printing the token.)
+3. **Configure OAuth token (once, in-game):** Open the radio, select **«104.9 Моя волна»**, click `ОТКРЫТЬ В БРАУЗЕРЕ` in the left panel, sign in to Yandex (Plus required), copy the full URL from the address bar, return to the game and click `ВСТАВИТЬ ИЗ БУФЕРА`. Alternatively run `python tools/get_yandex_token.py --game-dir "<Cyberpunk 2077>"`.
 4. **In-game controls:**
-   - Select **«Моя волна» (`104.9`)** in the car radio / Radioport menu.
-   - Press `→` / `Tab` / `Pad X` (or click a button) to focus the docked panel (`0.15x` slow-mo); use mouse or arrows/D-Pad + `Enter`/`F`/`A` to like/dislike/skip or adjust Mood, Diversity, and Language. Press `←` (at col 0) / `Tab` / `Esc` / `B` to exit focus.
-   - Outside menus while the station is active: `F6` (Toggle Like), `F7` (Dislike & skip), `F8` (Skip).
+   - Left panel: wave settings + token. Right panel: player (pause / next / like / refresh) + combat radio toggle. `LIBRARY` tab: upcoming My Wave queue (click to play).
+   - Hotkeys: `F6` like, `F8` next track, `F9` radio during combat & quests (lifts all Radioport restrictions and mutes game music).
 5. **Logs:** Check `red4ext/plugins/YandexWave/YandexWave.log` (secrets scrubbed as `[REDACTED]`), `red4ext/logs/red4ext.log`, and `r6/logs/redscript_rCURRENT.log`.
