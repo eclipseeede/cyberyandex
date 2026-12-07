@@ -64,6 +64,7 @@ public class YandexWaveRadioSync extends ScriptableService {
   }
 
   private cb func OnSessionBeforeEnd(event: ref<GameSessionEvent>) {
+    this.m_combatRadioMode = false;
     this.DeactivateStation();
   }
 
@@ -140,7 +141,16 @@ public class YandexWaveRadioSync extends ScriptableService {
       return;
     }
     let gi = GetGameInstance();
-    if this.IsInMenu(gi) || !YandexWaveBridge.IsStationActive() {
+    if this.IsInMenu(gi) {
+      return;
+    }
+
+    if Equals(key, EInputKey.IK_F9) {
+      this.ToggleCombatRadioMode();
+      return;
+    }
+
+    if !YandexWaveBridge.IsStationActive() {
       return;
     }
 
@@ -153,29 +163,25 @@ public class YandexWaveRadioSync extends ScriptableService {
       YandexWaveBridge.ToggleLike();
       let nowLiked: Bool = YandexWaveBridge.IsLiked();
       if NotEquals(nowLiked, wasLiked) {
-        YandexWaveHudToast.ShowAction(gi, nowLiked ? "Моя волна — ♥ Лайк" : "Моя волна — Лайк снят");
+        YandexWaveHudToast.ShowAction(gi, nowLiked ? "Моя волна — Лайк" : "Моя волна — Лайк снят");
       } else if StrLen(blockedMsg) > 0 {
         YandexWaveHudToast.ShowAction(gi, blockedMsg);
       } else {
-        YandexWaveHudToast.ShowAction(gi, nowLiked ? "Моя волна — ♥ Лайк" : "Моя волна — Лайк снят");
+        YandexWaveHudToast.ShowAction(gi, nowLiked ? "Моя волна — Лайк" : "Моя волна — Лайк снят");
       }
       return;
     }
 
     if Equals(key, EInputKey.IK_F7) {
       YandexWaveBridge.Dislike();
-      YandexWaveHudToast.ShowAction(gi, StrLen(blockedMsg) > 0 ? blockedMsg : "Моя волна — ✕ Дизлайк (пропуск)");
+      YandexWaveHudToast.ShowAction(gi, StrLen(blockedMsg) > 0 ? blockedMsg : "Моя волна — Дизлайк (пропуск)");
       return;
     }
 
     if Equals(key, EInputKey.IK_F8) {
       YandexWaveBridge.Skip();
-      YandexWaveHudToast.ShowAction(gi, StrLen(blockedMsg) > 0 ? blockedMsg : "Моя волна — ⏭ Следующий трек");
+      YandexWaveHudToast.ShowAction(gi, StrLen(blockedMsg) > 0 ? blockedMsg : "Моя волна — Следующий трек");
       return;
-    }
-
-    if Equals(key, EInputKey.IK_F9) {
-      this.ToggleCombatRadioMode();
     }
   }
 
@@ -271,14 +277,42 @@ public class YandexWaveRadioSync extends ScriptableService {
   }
 
   private func ApplyCombatRadioAudio(gi: GameInstance) -> Void {
-    let wantCombatRadio: Bool = this.m_combatRadioMode && this.m_stationActive && !this.IsPreGame();
+    // Stay active across combat, quests, safe zones, clubs, calls, scenes, menus, and swimming
+    // for the whole time Combat Radio Mode is toggled ON (restored cleanly on toggle OFF or session end).
+    let wantCombatRadio: Bool = this.m_combatRadioMode && !this.IsPreGame();
     if wantCombatRadio {
+      // 1. Lift all 6 RadioXL PocketRadio situation mutes (quests, safe areas, clubs, driving scenes, scenes, calls)
+      RadioXLAPI.SetSituationMuted(RadioXLSituation.Quests, false);
+      RadioXLAPI.SetSituationMuted(RadioXLSituation.SafeAreas, false);
+      RadioXLAPI.SetSituationMuted(RadioXLSituation.Clubs, false);
+      RadioXLAPI.SetSituationMuted(RadioXLSituation.DrivingScenes, false);
+      RadioXLAPI.SetSituationMuted(RadioXLSituation.Scenes, false);
+      RadioXLAPI.SetSituationMuted(RadioXLSituation.Calls, false);
+      RadioXLRestrictions.Refresh();
+      let player = GetPlayer(gi);
+      if IsDefined(player) {
+        let pocket = player.GetPocketRadio();
+        if IsDefined(pocket) {
+          pocket.YandexWaveClearRestrictions();
+        }
+      }
+
+      // 2. Lift all 7 Wwise radio mix switches (combat music, police, voices, megabuilding, menus, pause, popups)
       RadioXLAPI.SetMixMuted(RadioXLMix.CombatMusic, false);
       RadioXLAPI.SetMixMuted(RadioXLMix.PoliceMusic, false);
-      RadioXL_SetMixSwitch(0, false);
-      RadioXL_SetMixSwitch(1, false);
+      RadioXLAPI.SetMixMuted(RadioXLMix.Voices, false);
+      RadioXLAPI.SetMixMuted(RadioXLMix.Megabuilding, false);
+      RadioXLAPI.SetMixMuted(RadioXLMix.Menus, false);
+      RadioXLAPI.SetMixMuted(RadioXLMix.PauseMenu, false);
+      RadioXLAPI.SetMixMuted(RadioXLMix.Popups, false);
+      let s: Int32 = 0;
+      while s <= 6 {
+        RadioXL_SetMixSwitch(s, false);
+        s += 1;
+      }
       this.m_appliedMixOverride = true;
 
+      // 3. Mute game background/combat/quest music volume (ConfigVarInt 0..100)
       let settings = GameInstance.GetSettingsSystem(gi);
       if IsDefined(settings) {
         let musicVar = settings.GetVar(n"/audio/volume", n"MusicVolume") as ConfigVarInt;
@@ -295,10 +329,26 @@ public class YandexWaveRadioSync extends ScriptableService {
       }
     } else {
       if this.m_appliedMixOverride {
+        RadioXLAPI.SetSituationMuted(RadioXLSituation.Quests, true);
+        RadioXLAPI.SetSituationMuted(RadioXLSituation.SafeAreas, true);
+        RadioXLAPI.SetSituationMuted(RadioXLSituation.Clubs, true);
+        RadioXLAPI.SetSituationMuted(RadioXLSituation.DrivingScenes, true);
+        RadioXLAPI.SetSituationMuted(RadioXLSituation.Scenes, true);
+        RadioXLAPI.SetSituationMuted(RadioXLSituation.Calls, true);
+        RadioXLRestrictions.Refresh();
+
         RadioXLAPI.SetMixMuted(RadioXLMix.CombatMusic, true);
         RadioXLAPI.SetMixMuted(RadioXLMix.PoliceMusic, true);
-        RadioXL_SetMixSwitch(0, true);
-        RadioXL_SetMixSwitch(1, true);
+        RadioXLAPI.SetMixMuted(RadioXLMix.Voices, true);
+        RadioXLAPI.SetMixMuted(RadioXLMix.Megabuilding, true);
+        RadioXLAPI.SetMixMuted(RadioXLMix.Menus, true);
+        RadioXLAPI.SetMixMuted(RadioXLMix.PauseMenu, true);
+        RadioXLAPI.SetMixMuted(RadioXLMix.Popups, true);
+        let s: Int32 = 0;
+        while s <= 6 {
+          RadioXL_SetMixSwitch(s, true);
+          s += 1;
+        }
         this.m_appliedMixOverride = false;
       }
       if this.m_savedMusicVolume >= 0 {
@@ -413,4 +463,56 @@ public class YandexWaveRadioSync extends ScriptableService {
     cb.generation = generation;
     delay.DelayCallback(cb, 0.4, false);
   }
+}
+
+// Clear any already-active PocketRadio restrictions (including unmapped ones like Swimming,
+// Braindance, Turrets, or quest restriction overwrites) immediately when Combat Radio Mode turns on.
+@addMethod(PocketRadio)
+public final func YandexWaveClearRestrictions() -> Void {
+  let state = RadioXLRestrictions.Get();
+  let changed: Bool = this.m_isRestrictionOverwritten;
+  this.m_isRestrictionOverwritten = false;
+  let i: Int32 = 0;
+  while i < ArraySize(this.m_restrictions) {
+    if this.m_restrictions[i] {
+      this.m_restrictions[i] = false;
+      changed = true;
+    }
+    if IsDefined(state) {
+      state.Report(i, false);
+    }
+    i += 1;
+  }
+  if changed {
+    this.UpdateConditionRestricted();
+    this.HandleRestrictionStateChanged();
+  }
+}
+
+// Intercept ALL PocketRadio restrictions (quests, scenes, driving scenes, clubs, safe zones, calls,
+// fast-travel locks, swimming, braindance, turrets, custom locks) while Combat Radio Mode is ON,
+// still recording the real state in RadioXLRestrictions so toggling OFF restores game behavior.
+@wrapMethod(PocketRadio)
+public final func HandleRestriction(restriction: PocketRadioRestrictions, restricted: Bool) -> Void {
+  let sync = YandexWaveRadioSync.Get();
+  if IsDefined(sync) && sync.IsCombatRadioMode() {
+    wrappedMethod(restriction, false);
+    let state = RadioXLRestrictions.Get();
+    if IsDefined(state) {
+      state.Record(EnumInt(restriction), restricted);
+    }
+    this.YandexWaveClearRestrictions();
+    return;
+  }
+  wrappedMethod(restriction, restricted);
+}
+
+// Also bypass PocketRadio's direct IsRestricted() check (covers m_isRestrictionOverwritten / quest overrides).
+@wrapMethod(PocketRadio)
+public final const func IsRestricted() -> Bool {
+  let sync = YandexWaveRadioSync.Get();
+  if IsDefined(sync) && sync.IsCombatRadioMode() {
+    return false;
+  }
+  return wrappedMethod();
 }
