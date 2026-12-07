@@ -459,12 +459,14 @@ public class YandexWaveRadioSync extends ScriptableService {
 }
 
 // Clear any already-active PocketRadio restrictions (including unmapped ones like Swimming,
-// Braindance, Turrets, or quest restriction overwrites) immediately when Combat Radio Mode turns on.
+// Braindance, Turrets, unlock delay, or quest restriction overwrites) immediately when Combat Radio Mode turns on.
 @addMethod(PocketRadio)
 public final func YandexWaveClearRestrictions() -> Void {
   let state = RadioXLRestrictions.Get();
-  let changed: Bool = this.m_isRestrictionOverwritten;
+  let changed: Bool = this.m_isRestrictionOverwritten || this.m_isConditionRestricted || this.m_isUnlockDelayRestricted;
   this.m_isRestrictionOverwritten = false;
+  this.m_isConditionRestricted = false;
+  this.m_isUnlockDelayRestricted = false;
   let i: Int32 = 0;
   while i < ArraySize(this.m_restrictions) {
     if this.m_restrictions[i] {
@@ -489,15 +491,51 @@ public final func YandexWaveClearRestrictions() -> Void {
 public final func HandleRestriction(restriction: PocketRadioRestrictions, restricted: Bool) -> Void {
   let sync = YandexWaveRadioSync.Get();
   if IsDefined(sync) && sync.IsCombatRadioMode() {
-    wrappedMethod(restriction, false);
     let state = RadioXLRestrictions.Get();
     if IsDefined(state) {
       state.Record(EnumInt(restriction), restricted);
+      state.Report(EnumInt(restriction), false);
     }
-    this.YandexWaveClearRestrictions();
+    this.m_isRestrictionOverwritten = false;
+    this.m_isConditionRestricted = false;
+    this.m_isUnlockDelayRestricted = false;
+    let idx: Int32 = EnumInt(restriction);
+    if idx >= 0 && idx < ArraySize(this.m_restrictions) {
+      this.m_restrictions[idx] = false;
+    }
     return;
   }
   wrappedMethod(restriction, restricted);
+}
+
+// Prevent PocketRadio from re-marking itself restricted or starting the unlock-delay mute timer
+// during combat/quest transitions while Combat Radio Mode is ON.
+@wrapMethod(PocketRadio)
+private final func UpdateConditionRestricted() -> Void {
+  let sync = YandexWaveRadioSync.Get();
+  if IsDefined(sync) && sync.IsCombatRadioMode() {
+    this.m_isConditionRestricted = false;
+    this.m_isRestrictionOverwritten = false;
+    this.m_isUnlockDelayRestricted = false;
+    return;
+  }
+  wrappedMethod();
+}
+
+// Prevent PocketRadio from briefly turning off or starting the unlock delay on combat/scene transitions
+// while already playing; if it was silenced before F7, allow wrappedMethod() to resume it cleanly.
+@wrapMethod(PocketRadio)
+private final func HandleRestrictionStateChanged() -> Void {
+  let sync = YandexWaveRadioSync.Get();
+  if IsDefined(sync) && sync.IsCombatRadioMode() {
+    this.m_isConditionRestricted = false;
+    this.m_isRestrictionOverwritten = false;
+    this.m_isUnlockDelayRestricted = false;
+    if this.IsActive() {
+      return;
+    }
+  }
+  wrappedMethod();
 }
 
 // Also bypass PocketRadio's direct IsRestricted() check (covers m_isRestrictionOverwritten / quest overrides).
