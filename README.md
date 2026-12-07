@@ -37,8 +37,8 @@
 
 | Модуль | Что делает |
 |---|---|
-| **Левая панель — Настройки мода** | Настроение (`Всё`, `Бодрое`, `Весёлое`, `Спокойное`, `Грустное`), Характер (`Обычный`, `Любимое`, `Популярное`, `Незнакомое`), Язык (`Любой`, `Русский`, `Иностранный`), подключение OAuth-токена в 2 клика и встроенный туториал |
-| **Правая панель — Плеер** | Текущий трек, 9-полосный эквалайзер, прогресс-бар с таймером, кнопки `ПАУЗА`, `СЛЕДУЮЩИЙ >>`, `ЛАЙК`, `ОБНОВИТЬ` и тумблер **«Радио в бою и на заданиях»** |
+| **Левая панель — Настройки мода** | Источник (**Моя волна** / **Мне нравится** / **Плейлисты пользователя**), качество **192 / 320 kbps**, Настроение, Характер, Язык, подключение OAuth-токена в 2 клика и туториал. Все настройки и режим «В бою» сохраняются в `config.json` между запусками |
+| **Правая панель — Плеер** | Текущий трек, 9-полосный эквалайзер, прогресс-бар с таймером, кнопки **`<<` (предыдущий)**, `ПАУЗА`, `СЛЕДУЮЩИЙ >>`, `ЛАЙК`, `ОБНОВИТЬ` и тумблер **«Радио в бою и на заданиях»** |
 | **Вкладка `LIBRARY` — Очередь** | Показывает следующие треки «Моей волны», уже ждущие в очереди; клик по любому треку сразу его включает |
 | **Режим «Радио в бою» (`F7`)** | Снимает все блокировки Радиопорта (квесты, бой, полиция, диалоги, сцены, клубы, безопасные зоны, звонки, меню, плавание) и временно отключает фоновую музыку игры |
 | **Нативный поток (C++20)** | Предзагрузка следующего трека в фоне, вырезка ID3-тегов без щелчков, авто-fallback при проблемах с прокси, скраббинг токена из логов (`[REDACTED]`) |
@@ -59,10 +59,10 @@
 > **Cyber Engine Tweaks (CET)** и **RadioExt** **не нужны**. Требуется активная подписка **Яндекс Плюс**.
 
 ### Шаг 2. Установи CyberYandex
-Скачай **`CyberYandex-v1.0.0.zip`** из [Releases](https://github.com/eclipseeede/cyberyandex/releases/latest):
+Скачай **`CyberYandex-v1.1.0.zip`** из [Releases](https://github.com/eclipseeede/cyberyandex/releases/latest):
 
 - **Самый простой способ (автоустановка):** распакуй архив в любую папку и запусти **`Install_CyberYandex.bat`** — он сам найдёт игру, проверит все зависимости, скопирует файлы и автоматически настроит `AudioXL.ini` (с резервной копией `.bak`).
-- **Через Vortex / Mod Organizer 2:** перетащи `CyberYandex-v1.0.0.zip` в менеджер модов, затем проверь в `red4ext/plugins/AudioXL/AudioXL.ini`:
+- **Через Vortex / Mod Organizer 2:** перетащи `CyberYandex-v1.1.0.zip` в менеджер модов, затем проверь в `red4ext/plugins/AudioXL/AudioXL.ini`:
   ```ini
   [Network]
   allowHttpConnections = true
@@ -108,8 +108,8 @@ cmd /c '"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Buil
 # Python-тесты (14 тестов)
 python -m unittest tests/test_token_helper.py tests/test_icon_archive.py -v
 
-# Упаковка релизного архива dist/CyberYandex-v1.0.0.zip + .sha256
-powershell -ExecutionPolicy Bypass -File tools/package_release.ps1 -Version "1.0.0"
+# Упаковка релизного архива dist/CyberYandex-v1.1.0.zip + .sha256
+powershell -ExecutionPolicy Bypass -File tools/package_release.ps1 -Version "1.1.0"
 ```
 
 ---
@@ -119,7 +119,7 @@ powershell -ExecutionPolicy Bypass -File tools/package_release.ps1 -Version "1.0
 **CyberYandex** brings Yandex Music's personal **"My Wave"** (`104.9`) directly into **Cyberpunk 2077 2.50** as a native C++20 RED4ext + RadioXL/AudioXL station (no CET, no external companion apps).
 
 1. Install dependencies: `RED4ext 1.31+`, `redscript`, `Codeware 1.21+`, `ArchiveXL`, `TweakXL`, `AudioXL 0.11+`, `RadioXL 0.11+`.
-2. Download `CyberYandex-v1.0.0.zip` from [Releases](https://github.com/eclipseeede/cyberyandex/releases/latest) and run `Install_CyberYandex.bat` (or install with Vortex/MO2 and enable `allowHttpConnections = true` + `allowedHost = 127.0.0.1` in `AudioXL.ini`).
+2. Download `CyberYandex-v1.1.0.zip` from [Releases](https://github.com/eclipseeede/cyberyandex/releases/latest) and run `Install_CyberYandex.bat` (or install with Vortex/MO2 and enable `allowHttpConnections = true` + `allowedHost = 127.0.0.1` in `AudioXL.ini`).
 3. In-game, select **`104.9 Моя волна`**, click **`ОТКРЫТЬ В БРАУЗЕРЕ`** in the left panel, sign in to Yandex (Plus required), copy the redirect URL, and click **`ВСТАВИТЬ ИЗ БУФЕРА`**.
 4. Hotkeys: `F6` Like • `F7` Uninterrupted Combat & Quest Radio Mode • `F8` Skip.
 

@@ -35,6 +35,14 @@ struct TrackInfo {
     bool operator==(const TrackInfo&) const = default;
 };
 
+struct PlaylistSummary {
+    std::string kind;
+    std::string title;
+    int32_t trackCount{0};
+
+    bool operator==(const PlaylistSummary&) const = default;
+};
+
 struct StateSnapshot {
     uint64_t revision{0};
     TrackInfo track;
@@ -43,6 +51,12 @@ struct StateSnapshot {
     std::string errorMessage;
     bool stationActive{false};
     std::vector<TrackInfo> upcomingTracks;
+    bool canGoPrevious{false};
+    uint32_t preferredBitrateKbps{192};
+    std::string sourceType{"wave"};
+    std::string playlistKind;
+    std::string playlistTitle;
+    std::vector<PlaylistSummary> playlists;
 };
 
 } // namespace yw

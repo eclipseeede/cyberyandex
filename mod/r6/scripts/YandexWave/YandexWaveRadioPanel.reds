@@ -141,6 +141,7 @@ public class YandexWaveRadioPanel extends IScriptable {
   private let m_closed: Bool;
   private let m_hoverRow: Int32;
   private let m_hoverCol: Int32;
+  private let m_playlistCursor: Int32;
 
   private let m_hasRevision: Bool;
   private let m_lastRevision: Uint64;
@@ -218,66 +219,74 @@ public class YandexWaveRadioPanel extends IScriptable {
     let layout: ref<inkVerticalPanel> = new inkVerticalPanel();
     layout.SetName(n"ywSettingsLayout");
     layout.SetAnchor(inkEAnchor.Fill);
-    layout.SetMargin(new inkMargin(44.0, 36.0, 44.0, 32.0));
+    layout.SetMargin(new inkMargin(44.0, 30.0, 44.0, 26.0));
     layout.Reparent(root);
 
     // Header
     let header: ref<inkCanvas> = new inkCanvas();
     header.SetName(n"ywSetHeader");
-    header.SetSize(new Vector2(contentW, 58.0));
+    header.SetSize(new Vector2(contentW, 54.0));
     header.Reparent(layout);
 
-    let title: ref<inkText> = this.MakeText(n"ywSetTitle", "НАСТРОЙКИ МОДА", 46, n"Semi-Bold", new HDRColor(0.95, 0.24, 0.29, 1.0));
+    let title: ref<inkText> = this.MakeText(n"ywSetTitle", "НАСТРОЙКИ МОДА", 44, n"Semi-Bold", new HDRColor(0.95, 0.24, 0.29, 1.0));
     title.SetAnchor(inkEAnchor.CenterLeft);
     title.SetAnchorPoint(new Vector2(0.0, 0.5));
     title.SetHorizontalAlignment(textHorizontalAlignment.Left);
     title.SetVerticalAlignment(textVerticalAlignment.Center);
-    title.SetSize(new Vector2(620.0, 58.0));
+    title.SetSize(new Vector2(620.0, 54.0));
     title.Reparent(header);
 
-    let sub: ref<inkText> = this.MakeText(n"ywSetSub", "МОЯ ВОЛНА", 30, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.90));
+    let sub: ref<inkText> = this.MakeText(n"ywSetSub", "CYBERYANDEX", 28, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.90));
     sub.SetAnchor(inkEAnchor.CenterRight);
     sub.SetAnchorPoint(new Vector2(1.0, 0.5));
     sub.SetHorizontalAlignment(textHorizontalAlignment.Right);
     sub.SetVerticalAlignment(textVerticalAlignment.Center);
-    sub.SetSize(new Vector2(420.0, 58.0));
+    sub.SetSize(new Vector2(420.0, 54.0));
     sub.Reparent(header);
 
-    this.AddDivider(layout, 14.0, 18.0, new HDRColor(0.37, 0.96, 1.0, 0.45), contentW);
+    this.AddDivider(layout, 10.0, 12.0, new HDRColor(0.37, 0.96, 1.0, 0.45), contentW);
+
+    // Row 8: Playback Source + Bitrate (1072 = 244 + 14 + 274 + 14 + 334 + 14 + 178)
+    this.AddSectionLabel(layout, "ИСТОЧНИК И КАЧЕСТВО", 2.0, contentW);
+    let row8: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow8", 8.0);
+    this.AddButton(row8, 8, 0, "МОЯ ВОЛНА", "src_wave", 244.0, 68.0, 26, 0.0);
+    this.AddButton(row8, 8, 1, "МНЕ НРАВИТСЯ", "src_likes", 274.0, 68.0, 26, 14.0);
+    this.AddButton(row8, 8, 2, "ПЛЕЙЛИСТ >", "src_playlist", 334.0, 68.0, 24, 14.0);
+    this.AddButton(row8, 8, 3, "192 KBPS", "bitrate", 178.0, 68.0, 25, 14.0);
 
     // Row 1: Настроение (1072 = 152 + 14 + 204 + 14 + 216 + 14 + 236 + 14 + 208)
-    this.AddSectionLabel(layout, "НАСТРОЕНИЕ ВОЛНЫ", 4.0, contentW);
-    let row1: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow1", 10.0);
-    this.AddButton(row1, 1, 0, "Всё", "all", 152.0, 78.0, 28, 0.0);
-    this.AddButton(row1, 1, 1, "Бодрое", "active", 204.0, 78.0, 28, 14.0);
-    this.AddButton(row1, 1, 2, "Весёлое", "fun", 216.0, 78.0, 28, 14.0);
-    this.AddButton(row1, 1, 3, "Спокойное", "calm", 236.0, 78.0, 28, 14.0);
-    this.AddButton(row1, 1, 4, "Грустное", "sad", 208.0, 78.0, 28, 14.0);
+    this.AddSectionLabel(layout, "НАСТРОЕНИЕ ВОЛНЫ", 14.0, contentW);
+    let row1: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow1", 8.0);
+    this.AddButton(row1, 1, 0, "Всё", "all", 152.0, 66.0, 26, 0.0);
+    this.AddButton(row1, 1, 1, "Бодрое", "active", 204.0, 66.0, 26, 14.0);
+    this.AddButton(row1, 1, 2, "Весёлое", "fun", 216.0, 66.0, 26, 14.0);
+    this.AddButton(row1, 1, 3, "Спокойное", "calm", 236.0, 66.0, 26, 14.0);
+    this.AddButton(row1, 1, 4, "Грустное", "sad", 208.0, 66.0, 26, 14.0);
 
     // Row 2: Характер (1072 = 254 + 16 + 256 + 16 + 266 + 16 + 248)
-    this.AddSectionLabel(layout, "ХАРАКТЕР ПОДБОРКИ", 20.0, contentW);
-    let row2: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow2", 10.0);
-    this.AddButton(row2, 2, 0, "Обычный", "default", 254.0, 78.0, 28, 0.0);
-    this.AddButton(row2, 2, 1, "Любимое", "favorite", 256.0, 78.0, 28, 16.0);
-    this.AddButton(row2, 2, 2, "Популярное", "popular", 266.0, 78.0, 28, 16.0);
-    this.AddButton(row2, 2, 3, "Незнакомое", "discover", 248.0, 78.0, 28, 16.0);
+    this.AddSectionLabel(layout, "ХАРАКТЕР ПОДБОРКИ", 14.0, contentW);
+    let row2: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow2", 8.0);
+    this.AddButton(row2, 2, 0, "Обычный", "default", 254.0, 66.0, 26, 0.0);
+    this.AddButton(row2, 2, 1, "Любимое", "favorite", 256.0, 66.0, 26, 16.0);
+    this.AddButton(row2, 2, 2, "Популярное", "popular", 266.0, 66.0, 26, 16.0);
+    this.AddButton(row2, 2, 3, "Незнакомое", "discover", 248.0, 66.0, 26, 16.0);
 
     // Row 3: Язык (1072 = 344 + 18 + 344 + 18 + 348)
-    this.AddSectionLabel(layout, "ЯЗЫК ТРЕКОВ", 20.0, contentW);
-    let row3: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow3", 10.0);
-    this.AddButton(row3, 3, 0, "Любой", "any", 344.0, 78.0, 28, 0.0);
-    this.AddButton(row3, 3, 1, "Русский", "russian", 344.0, 78.0, 28, 18.0);
-    this.AddButton(row3, 3, 2, "Иностранный", "not-russian", 348.0, 78.0, 28, 18.0);
+    this.AddSectionLabel(layout, "ЯЗЫК ТРЕКОВ", 14.0, contentW);
+    let row3: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow3", 8.0);
+    this.AddButton(row3, 3, 0, "Любой", "any", 344.0, 66.0, 26, 0.0);
+    this.AddButton(row3, 3, 1, "Русский", "russian", 344.0, 66.0, 26, 18.0);
+    this.AddButton(row3, 3, 2, "Иностранный", "not-russian", 348.0, 66.0, 26, 18.0);
 
-    this.AddDivider(layout, 24.0, 20.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
+    this.AddDivider(layout, 18.0, 14.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
 
     // Token management section
     this.AddSectionLabel(layout, "ТОКЕН ЯНДЕКС МУЗЫКИ", 2.0, contentW);
 
     let tokenCard: ref<inkCanvas> = new inkCanvas();
     tokenCard.SetName(n"ywTokenCard");
-    tokenCard.SetSize(new Vector2(contentW, 122.0));
-    tokenCard.SetMargin(new inkMargin(0.0, 12.0, 0.0, 0.0));
+    tokenCard.SetSize(new Vector2(contentW, 108.0));
+    tokenCard.SetMargin(new inkMargin(0.0, 8.0, 0.0, 0.0));
     tokenCard.Reparent(layout);
 
     let tokenBg: ref<inkRectangle> = new inkRectangle();
@@ -287,32 +296,32 @@ public class YandexWaveRadioPanel extends IScriptable {
     tokenBg.Reparent(tokenCard);
 
     let tokenBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
-    tokenBorder.Build(tokenCard, contentW, 122.0, 2.0, new HDRColor(0.37, 0.96, 1.0, 0.34));
+    tokenBorder.Build(tokenCard, contentW, 108.0, 2.0, new HDRColor(0.37, 0.96, 1.0, 0.34));
 
-    let tokenCap: ref<inkText> = this.MakeText(n"ywTokenCap", "СТАТУС АВТОРИЗАЦИИ", 24, n"Medium", new HDRColor(0.64, 0.74, 0.84, 0.92));
+    let tokenCap: ref<inkText> = this.MakeText(n"ywTokenCap", "СТАТУС АВТОРИЗАЦИИ", 22, n"Medium", new HDRColor(0.64, 0.74, 0.84, 0.92));
     tokenCap.SetAnchor(inkEAnchor.TopLeft);
     tokenCap.SetAnchorPoint(new Vector2(0.0, 0.0));
-    tokenCap.SetMargin(new inkMargin(26.0, 18.0, 0.0, 0.0));
-    tokenCap.SetSize(new Vector2(540.0, 32.0));
+    tokenCap.SetMargin(new inkMargin(24.0, 14.0, 0.0, 0.0));
+    tokenCap.SetSize(new Vector2(540.0, 30.0));
     tokenCap.SetFitToContent(false);
     tokenCap.SetHorizontalAlignment(textHorizontalAlignment.Left);
     tokenCap.Reparent(tokenCard);
 
-    let tokenBadge: ref<inkText> = this.MakeText(n"ywTokenBadge", "ПРОВЕРКА...", 26, n"Semi-Bold", new HDRColor(0.37, 0.96, 1.0, 0.96));
+    let tokenBadge: ref<inkText> = this.MakeText(n"ywTokenBadge", "ПРОВЕРКА...", 24, n"Semi-Bold", new HDRColor(0.37, 0.96, 1.0, 0.96));
     tokenBadge.SetAnchor(inkEAnchor.TopRight);
     tokenBadge.SetAnchorPoint(new Vector2(1.0, 0.0));
-    tokenBadge.SetMargin(new inkMargin(0.0, 18.0, 26.0, 0.0));
-    tokenBadge.SetSize(new Vector2(460.0, 32.0));
+    tokenBadge.SetMargin(new inkMargin(0.0, 14.0, 24.0, 0.0));
+    tokenBadge.SetSize(new Vector2(460.0, 30.0));
     tokenBadge.SetFitToContent(false);
     tokenBadge.SetHorizontalAlignment(textHorizontalAlignment.Right);
     tokenBadge.Reparent(tokenCard);
     this.m_tokenBadge = tokenBadge;
 
-    let tokenDetail: ref<inkText> = this.MakeText(n"ywTokenDetail", "", 27, n"Regular", new HDRColor(0.92, 0.95, 1.0, 0.96));
+    let tokenDetail: ref<inkText> = this.MakeText(n"ywTokenDetail", "", 25, n"Regular", new HDRColor(0.92, 0.95, 1.0, 0.96));
     tokenDetail.SetAnchor(inkEAnchor.TopLeft);
     tokenDetail.SetAnchorPoint(new Vector2(0.0, 0.0));
-    tokenDetail.SetMargin(new inkMargin(26.0, 62.0, 26.0, 0.0));
-    tokenDetail.SetSize(new Vector2(contentW - 52.0, 44.0));
+    tokenDetail.SetMargin(new inkMargin(24.0, 52.0, 24.0, 0.0));
+    tokenDetail.SetSize(new Vector2(contentW - 48.0, 42.0));
     tokenDetail.SetFitToContent(false);
     tokenDetail.SetHorizontalAlignment(textHorizontalAlignment.Left);
     tokenDetail.SetVerticalAlignment(textVerticalAlignment.Center);
@@ -321,20 +330,20 @@ public class YandexWaveRadioPanel extends IScriptable {
     this.m_tokenDetail = tokenDetail;
 
     // Row 4: Token action buttons (1072 = 358 + 16 + 402 + 16 + 280)
-    let row4: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow4", 14.0);
-    this.AddButton(row4, 4, 0, "ОТКРЫТЬ В БРАУЗЕРЕ", "open_oauth", 358.0, 86.0, 26, 0.0);
-    this.AddButton(row4, 4, 1, "ВСТАВИТЬ ИЗ БУФЕРА", "paste_token", 402.0, 86.0, 26, 16.0);
-    this.AddButton(row4, 4, 2, "ПЕРЕПОДКЛЮЧИТЬ", "reconnect", 280.0, 86.0, 25, 16.0);
+    let row4: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow4", 12.0);
+    this.AddButton(row4, 4, 0, "ОТКРЫТЬ В БРАУЗЕРЕ", "open_oauth", 358.0, 74.0, 25, 0.0);
+    this.AddButton(row4, 4, 1, "ВСТАВИТЬ ИЗ БУФЕРА", "paste_token", 402.0, 74.0, 25, 16.0);
+    this.AddButton(row4, 4, 2, "ПЕРЕПОДКЛЮЧИТЬ", "reconnect", 280.0, 74.0, 24, 16.0);
 
-    this.AddDivider(layout, 24.0, 20.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
+    this.AddDivider(layout, 18.0, 14.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
 
     // Tutorial section
     this.AddSectionLabel(layout, "КАК ПОЛУЧИТЬ ТОКЕН (ТУТОРИАЛ)", 2.0, contentW);
 
     let tutCard: ref<inkCanvas> = new inkCanvas();
     tutCard.SetName(n"ywTutCard");
-    tutCard.SetSize(new Vector2(contentW, 336.0));
-    tutCard.SetMargin(new inkMargin(0.0, 12.0, 0.0, 0.0));
+    tutCard.SetSize(new Vector2(contentW, 272.0));
+    tutCard.SetMargin(new inkMargin(0.0, 10.0, 0.0, 0.0));
     tutCard.Reparent(layout);
 
     let tutBg: ref<inkRectangle> = new inkRectangle();
@@ -344,13 +353,13 @@ public class YandexWaveRadioPanel extends IScriptable {
     tutBg.Reparent(tutCard);
 
     let tutBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
-    tutBorder.Build(tutCard, contentW, 336.0, 2.0, new HDRColor(0.24, 0.36, 0.48, 0.72));
+    tutBorder.Build(tutCard, contentW, 272.0, 2.0, new HDRColor(0.24, 0.36, 0.48, 0.72));
 
-    this.AddTutorialLine(tutCard, 22.0, "1. Нажми «ОТКРЫТЬ В БРАУЗЕРЕ» — откроется вход Яндекс ID.", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
-    this.AddTutorialLine(tutCard, 80.0, "2. Войди в свой аккаунт с Яндекс Плюс и разреши доступ.", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
-    this.AddTutorialLine(tutCard, 138.0, "3. После входа скопируй всю ссылку из адресной строки (Ctrl+C).", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
-    this.AddTutorialLine(tutCard, 196.0, "4. Вернись в игру и нажми «ВСТАВИТЬ ИЗ БУФЕРА» — токен сохранится сам.", new HDRColor(0.45, 0.98, 1.0, 0.96), contentW);
-    this.AddTutorialLine(tutCard, 266.0, "Вручную: red4ext\\plugins\\YandexWave\\config.json  (\"oauth_token\")", new HDRColor(0.58, 0.68, 0.78, 0.90), contentW);
+    this.AddTutorialLine(tutCard, 14.0, "1. Нажми «ОТКРЫТЬ В БРАУЗЕРЕ» — откроется вход Яндекс ID.", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
+    this.AddTutorialLine(tutCard, 62.0, "2. Войди в свой аккаунт с Яндекс Плюс и разреши доступ.", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
+    this.AddTutorialLine(tutCard, 110.0, "3. Скопируй всю ссылку из адресной строки браузера (Ctrl+C).", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
+    this.AddTutorialLine(tutCard, 158.0, "4. Вернись в игру и нажми «ВСТАВИТЬ ИЗ БУФЕРА».", new HDRColor(0.45, 0.98, 1.0, 0.96), contentW);
+    this.AddTutorialLine(tutCard, 212.0, "Вручную: red4ext\\plugins\\YandexWave\\config.json  (\"oauth_token\")", new HDRColor(0.58, 0.68, 0.78, 0.90), contentW);
   }
 
   private func AddTutorialLine(parent: ref<inkCanvas>, topOffset: Float, text: String, color: HDRColor, contentW: Float) -> Void {
@@ -537,12 +546,13 @@ public class YandexWaveRadioPanel extends IScriptable {
     durationText.Reparent(progBox);
     this.m_durationText = durationText;
 
-    // Row 0: Standard Transport Controls + Like (NO Dislike) (1072 = 256 + 16 + 256 + 16 + 256 + 16 + 256)
+    // Row 0: Standard Transport Controls + Prev + Like (1072 = 152 + 14 + 236 + 14 + 236 + 14 + 206 + 14 + 186)
     let row0: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow0", 22.0);
-    this.AddButton(row0, 0, 0, "ПАУЗА ||", "pause", 256.0, 124.0, 30, 0.0);
-    this.AddButton(row0, 0, 1, "СЛЕДУЮЩИЙ >>", "skip", 256.0, 124.0, 28, 16.0);
-    this.AddButton(row0, 0, 2, "ЛАЙК", "like", 256.0, 124.0, 30, 16.0);
-    this.AddButton(row0, 0, 3, "ОБНОВИТЬ", "reconnect_player", 256.0, 124.0, 28, 16.0);
+    this.AddButton(row0, 0, 0, "<<", "prev", 152.0, 124.0, 34, 0.0);
+    this.AddButton(row0, 0, 1, "ПАУЗА ||", "pause", 236.0, 124.0, 28, 14.0);
+    this.AddButton(row0, 0, 2, "СЛЕДУЮЩИЙ >>", "skip", 236.0, 124.0, 26, 14.0);
+    this.AddButton(row0, 0, 3, "ЛАЙК", "like", 206.0, 124.0, 28, 14.0);
+    this.AddButton(row0, 0, 4, "ОБНОВИТЬ", "reconnect_player", 186.0, 124.0, 25, 14.0);
 
     this.AddDivider(layout, 30.0, 24.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
 
@@ -932,15 +942,36 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
 
     if row == 0 {
-      // Right panel: Standard Player transport + Like
+      // Right panel: Standard Player transport + Prev + Like
       if col == 0 {
-        YandexWaveBridge.ToggleUserPause();
+        YandexWaveBridge.Previous();
       } else if col == 1 {
-        YandexWaveBridge.Skip();
+        YandexWaveBridge.ToggleUserPause();
       } else if col == 2 {
-        YandexWaveBridge.ToggleLike();
+        YandexWaveBridge.Skip();
       } else if col == 3 {
+        YandexWaveBridge.ToggleLike();
+      } else if col == 4 {
         YandexWaveBridge.Reconnect();
+      }
+    } else if row == 8 {
+      // Left panel: Source & Bitrate
+      if col == 0 {
+        YandexWaveBridge.SetSourceWave();
+      } else if col == 1 {
+        YandexWaveBridge.SetSourceLikes();
+      } else if col == 2 {
+        let pCount: Int32 = YandexWaveBridge.GetPlaylistCount();
+        if pCount > 0 {
+          if Equals(YandexWaveBridge.GetSourceType(), "playlist") {
+            this.m_playlistCursor = (this.m_playlistCursor + 1) % pCount;
+          } else {
+            this.m_playlistCursor = this.m_playlistCursor % pCount;
+          }
+          YandexWaveBridge.SelectPlaylist(this.m_playlistCursor);
+        }
+      } else if col == 3 {
+        YandexWaveBridge.ToggleBitrate();
       }
     } else if row == 4 {
       // Left panel: Token controls
@@ -1036,13 +1067,21 @@ public class YandexWaveRadioPanel extends IScriptable {
         this.m_infoText.SetText(errMsg);
         this.m_infoText.SetTintColor(new HDRColor(0.95, 0.36, 0.36, 0.95));
       } else {
-        this.m_infoText.SetText(
-          YandexWaveLabels.MoodLabel(mood)
-          + "  |  "
-          + YandexWaveLabels.DiversityLabel(diversity)
-          + "  |  "
-          + YandexWaveLabels.LanguageLabel(language)
-        );
+        let srcType: String = YandexWaveBridge.GetSourceType();
+        let srcLabel: String = YandexWaveBridge.GetActiveSourceLabel();
+        let br: Int32 = YandexWaveBridge.GetBitrateKbps();
+        if Equals(srcType, "wave") {
+          this.m_infoText.SetText(
+            YandexWaveLabels.MoodLabel(mood)
+            + "  |  "
+            + YandexWaveLabels.DiversityLabel(diversity)
+            + "  |  "
+            + YandexWaveLabels.LanguageLabel(language)
+            + s"  |  \(br) kbps"
+          );
+        } else {
+          this.m_infoText.SetText(srcLabel + s"  |  \(br) kbps");
+        }
         this.m_infoText.SetTintColor(new HDRColor(0.58, 0.72, 0.84, 0.94));
       }
     }
@@ -1190,6 +1229,10 @@ public class YandexWaveRadioPanel extends IScriptable {
   private func UpdateVisuals() -> Void {
     let paused: Bool = YandexWaveBridge.IsUserPaused();
     let liked: Bool = YandexWaveBridge.IsLiked();
+    let canPrev: Bool = YandexWaveBridge.CanGoPrevious();
+    let srcType: String = this.NonEmpty(YandexWaveBridge.GetSourceType(), "wave");
+    let pCount: Int32 = YandexWaveBridge.GetPlaylistCount();
+    let br: Int32 = YandexWaveBridge.GetBitrateKbps();
     let sync = YandexWaveRadioSync.Get();
     let combatMode: Bool = IsDefined(sync) && sync.IsCombatRadioMode();
     let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
@@ -1199,19 +1242,41 @@ public class YandexWaveRadioPanel extends IScriptable {
     for btn in this.m_buttons {
       let active: Bool = false;
       if btn.row == 0 {
-        if btn.col == 0 {
+        if btn.col == 1 {
           active = paused;
           if IsDefined(btn.label) { btn.label.SetText(paused ? "ИГРАТЬ >" : "ПАУЗА ||"); }
-        } else if btn.col == 2 {
+        } else if btn.col == 3 {
           active = liked;
           if IsDefined(btn.label) { btn.label.SetText(liked ? "В ЛЮБИМОМ" : "ЛАЙК"); }
         }
+      } else if btn.row == 8 {
+        if btn.col == 0 {
+          active = Equals(srcType, "wave");
+        } else if btn.col == 1 {
+          active = Equals(srcType, "likes");
+        } else if btn.col == 2 {
+          active = Equals(srcType, "playlist");
+          if IsDefined(btn.label) {
+            if pCount > 0 {
+              if active {
+                btn.label.SetText(YandexWaveBridge.GetActiveSourceLabel());
+              } else {
+                btn.label.SetText(s"ПЛЕЙЛИСТЫ (\(pCount)) >");
+              }
+            } else {
+              btn.label.SetText("НЕТ ПЛЕЙЛИСТОВ");
+            }
+          }
+        } else if btn.col == 3 {
+          active = br >= 320;
+          if IsDefined(btn.label) { btn.label.SetText(s"\(br) KBPS"); }
+        }
       } else if btn.row == 1 {
-        active = Equals(btn.value, mood);
+        active = Equals(srcType, "wave") && Equals(btn.value, mood);
       } else if btn.row == 2 {
-        active = Equals(btn.value, diversity);
+        active = Equals(srcType, "wave") && Equals(btn.value, diversity);
       } else if btn.row == 3 {
-        active = Equals(btn.value, language);
+        active = Equals(srcType, "wave") && Equals(btn.value, language);
       } else if btn.row == 5 && btn.col == 0 {
         active = combatMode;
         if IsDefined(btn.label) {
@@ -1220,22 +1285,23 @@ public class YandexWaveRadioPanel extends IScriptable {
       }
 
       let hovered: Bool = this.m_hoverRow == btn.row && this.m_hoverCol == btn.col;
-      let isGold: Bool = active && btn.row == 0 && (btn.col == 0 || btn.col == 2);
+      let isGold: Bool = active && ((btn.row == 0 && (btn.col == 1 || btn.col == 3)) || (btn.row == 8 && btn.col == 3));
+      let isDisabledPrev: Bool = btn.row == 0 && btn.col == 0 && !canPrev;
 
       if IsDefined(btn.bg) {
         if isGold {
           btn.bg.SetTintColor(new HDRColor(0.32, 0.24, 0.08, 0.95));
         } else if active {
           btn.bg.SetTintColor(new HDRColor(0.10, 0.30, 0.36, 0.95));
-        } else if hovered {
+        } else if hovered && !isDisabledPrev {
           btn.bg.SetTintColor(new HDRColor(0.18, 0.24, 0.34, 0.95));
         } else {
-          btn.bg.SetTintColor(new HDRColor(0.085, 0.105, 0.155, 0.90));
+          btn.bg.SetTintColor(new HDRColor(0.085, 0.105, 0.155, isDisabledPrev ? 0.45 : 0.90));
         }
       }
 
       if IsDefined(btn.border) {
-        if hovered {
+        if hovered && !isDisabledPrev {
           btn.border.SetColor(new HDRColor(0.95, 0.97, 1.0, 0.96));
           btn.border.SetThickness(3.0);
         } else if isGold {
@@ -1245,13 +1311,15 @@ public class YandexWaveRadioPanel extends IScriptable {
           btn.border.SetColor(new HDRColor(0.37, 0.96, 1.0, 0.96));
           btn.border.SetThickness(3.0);
         } else {
-          btn.border.SetColor(new HDRColor(0.24, 0.32, 0.44, 0.75));
+          btn.border.SetColor(new HDRColor(0.24, 0.32, 0.44, isDisabledPrev ? 0.35 : 0.75));
           btn.border.SetThickness(1.8);
         }
       }
 
       if IsDefined(btn.label) {
-        if isGold {
+        if isDisabledPrev {
+          btn.label.SetTintColor(new HDRColor(0.45, 0.50, 0.58, 0.55));
+        } else if isGold {
           btn.label.SetTintColor(new HDRColor(1.0, 0.88, 0.32, 1.0));
         } else if active {
           btn.label.SetTintColor(new HDRColor(0.45, 0.98, 1.0, 1.0));

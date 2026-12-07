@@ -126,6 +126,40 @@ ConfigLoadResult LoadConfigFromFile(const std::filesystem::path& path) {
             }
         }
 
+        if (const auto it = json.find("mood_energy"); it != json.end() && it->is_string()) {
+            const std::string val = TrimAsciiWhitespace(it->get_ref<const std::string&>());
+            if (!val.empty()) {
+                config.defaultWaveSettings.moodEnergy = val;
+            }
+        }
+        if (const auto it = json.find("diversity"); it != json.end() && it->is_string()) {
+            const std::string val = TrimAsciiWhitespace(it->get_ref<const std::string&>());
+            if (!val.empty()) {
+                config.defaultWaveSettings.diversity = val;
+            }
+        }
+        if (const auto it = json.find("language"); it != json.end() && it->is_string()) {
+            const std::string val = TrimAsciiWhitespace(it->get_ref<const std::string&>());
+            if (!val.empty()) {
+                config.defaultWaveSettings.language = val;
+            }
+        }
+        if (const auto it = json.find("combat_radio_mode"); it != json.end() && it->is_boolean()) {
+            config.combatRadioMode = it->get<bool>();
+        }
+        if (const auto it = json.find("source_type"); it != json.end() && it->is_string()) {
+            const std::string val = TrimAsciiWhitespace(it->get_ref<const std::string&>());
+            if (val == "wave" || val == "likes" || val == "playlist") {
+                config.sourceType = val;
+            }
+        }
+        if (const auto it = json.find("playlist_kind"); it != json.end() && it->is_string()) {
+            config.playlistKind = TrimAsciiWhitespace(it->get_ref<const std::string&>());
+        }
+        if (const auto it = json.find("playlist_title"); it != json.end() && it->is_string()) {
+            config.playlistTitle = TrimAsciiWhitespace(it->get_ref<const std::string&>());
+        }
+
         if (config.oauthToken.empty()) {
             return MakeErrorResult(StatusCode::MissingToken, kMissingTokenMessage, std::move(config));
         }
@@ -281,6 +315,95 @@ bool SaveOAuthTokenToFile(
         return true;
     } catch (...) {
         outError = "Ошибка сохранения config.json";
+        return false;
+    }
+}
+
+bool SaveUserPreferencesToFile(
+    const std::filesystem::path& path,
+    const Config& config,
+    std::string& outError) {
+    outError.clear();
+    if (path.empty()) {
+        outError = "Путь к config.json пуст";
+        return false;
+    }
+
+    try {
+        nlohmann::json root = nlohmann::json::object();
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec) && !ec &&
+            !std::filesystem::is_directory(path, ec)) {
+            std::ifstream existing(path, std::ios::binary);
+            if (existing.is_open()) {
+                std::string content(
+                    (std::istreambuf_iterator<char>(existing)),
+                    std::istreambuf_iterator<char>());
+                StripUtf8Bom(content);
+                auto parsed = nlohmann::json::parse(content, nullptr, false);
+                if (!parsed.is_discarded() && parsed.is_object()) {
+                    root = std::move(parsed);
+                }
+            }
+        }
+
+        if (!root.contains("oauth_token")) {
+            root["oauth_token"] = config.oauthToken;
+        }
+        if (!root.contains("stream_port")) {
+            root["stream_port"] = config.streamPort;
+        }
+        root["preferred_bitrate_kbps"] = config.preferredBitrateKbps;
+        if (!root.contains("pause_when_inactive")) {
+            root["pause_when_inactive"] = config.pauseWhenInactive;
+        }
+        if (!root.contains("station_name")) {
+            root["station_name"] = config.stationName;
+        }
+        root["mood_energy"] = config.defaultWaveSettings.moodEnergy;
+        root["diversity"] = config.defaultWaveSettings.diversity;
+        root["language"] = config.defaultWaveSettings.language;
+        root["combat_radio_mode"] = config.combatRadioMode;
+        root["source_type"] = config.sourceType;
+        root["playlist_kind"] = config.playlistKind;
+        root["playlist_title"] = config.playlistTitle;
+
+        if (path.has_parent_path()) {
+            std::filesystem::create_directories(path.parent_path(), ec);
+        }
+
+        std::filesystem::path tmpPath = path;
+        tmpPath += L".prefs.tmp";
+        {
+            std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+            if (!out.is_open()) {
+                outError = "Не удалось записать config.json";
+                return false;
+            }
+            const std::string dumped = root.dump(2) + "\n";
+            out.write(dumped.data(), static_cast<std::streamsize>(dumped.size()));
+            out.flush();
+            if (!out.good()) {
+                outError = "Ошибка записи config.json";
+                return false;
+            }
+        }
+
+        std::filesystem::rename(tmpPath, path, ec);
+        if (ec) {
+            std::filesystem::remove(path, ec);
+            ec.clear();
+            std::filesystem::rename(tmpPath, path, ec);
+            if (ec) {
+                std::error_code cleanupEc;
+                std::filesystem::remove(tmpPath, cleanupEc);
+                outError = "Не удалось обновить config.json";
+                return false;
+            }
+        }
+        return true;
+    } catch (...) {
+        outError = "Ошибка сохранения настроек в config.json";
         return false;
     }
 }

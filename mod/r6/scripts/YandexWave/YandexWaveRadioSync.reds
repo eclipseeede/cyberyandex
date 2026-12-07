@@ -39,6 +39,7 @@ public class YandexWaveRadioSync extends ScriptableService {
 
   public func ToggleCombatRadioMode() -> Bool {
     this.m_combatRadioMode = !this.m_combatRadioMode;
+    YandexWaveBridge.SetCombatRadioSaved(this.m_combatRadioMode);
     let gi = GetGameInstance();
     if !this.IsPreGame() {
       this.ApplyCombatRadioAudio(gi);
@@ -88,6 +89,7 @@ public class YandexWaveRadioSync extends ScriptableService {
       this.m_generation += 1;
       this.ResetTrackCache();
     }
+    this.m_combatRadioMode = YandexWaveBridge.GetCombatRadioSaved();
     this.ApplyCombatRadioAudio(gi);
   }
 

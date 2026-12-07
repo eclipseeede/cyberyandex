@@ -70,6 +70,19 @@ public:
         const WaveSettings& settings,
         const std::atomic<bool>& cancel) override;
 
+    ApiResult<std::vector<TrackInfo>> GetLikedTracks(
+        std::string_view uid,
+        const std::atomic<bool>& cancel) override;
+
+    ApiResult<std::vector<PlaylistSummary>> GetUserPlaylists(
+        std::string_view uid,
+        const std::atomic<bool>& cancel) override;
+
+    ApiResult<std::vector<TrackInfo>> GetPlaylistTracks(
+        std::string_view uid,
+        std::string_view kind,
+        const std::atomic<bool>& cancel) override;
+
     void SetOAuthToken(std::string token) override;
 
 private:

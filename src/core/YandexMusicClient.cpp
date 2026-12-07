@@ -1273,4 +1273,173 @@ ApiResult<bool> YandexMusicClient::UpdateWaveSettings(
     }
 }
 
+ApiResult<std::vector<TrackInfo>> YandexMusicClient::GetLikedTracks(
+    std::string_view uid,
+    const std::atomic<bool>& cancel) {
+    try {
+        if (cancel.load(std::memory_order_acquire)) {
+            return MakeCancelledResult<std::vector<TrackInfo>>();
+        }
+        if (uid.empty()) {
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork);
+        }
+
+        HttpRequest req;
+        req.method = "GET";
+        req.url = std::string(kApiBaseUrl) + "/users/" + EncodeUriComponent(uid) + "/likes/tracks";
+        req.headers = BuildApiHeaders();
+        req.timeoutMs = kDefaultTimeoutMs;
+
+        const HttpResponse resp = ExecuteBackendRequest(req, cancel);
+        if (resp.cancelled) {
+            return MakeCancelledResult<std::vector<TrackInfo>>(resp.statusCode);
+        }
+        if (resp.networkError) {
+            LogWarn("YandexMusicClient network error on /likes/tracks: " + resp.errorDetail);
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork);
+        }
+        if (resp.statusCode == 401 || resp.statusCode == 403) {
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::AuthError, kErrAuthInvalid, resp.statusCode);
+        }
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork, resp.statusCode);
+        }
+
+        const std::string body(reinterpret_cast<const char*>(resp.body.data()), resp.body.size());
+        auto ids = ParseLikedTrackIdsJson(body);
+        if (ids.empty()) {
+            ApiResult<std::vector<TrackInfo>> emptyRes;
+            emptyRes.value = std::vector<TrackInfo>{};
+            emptyRes.httpStatus = resp.statusCode;
+            return emptyRes;
+        }
+
+        // Fetch metadata for up to 80 most recent liked tracks in a single POST /tracks call
+        const size_t limit = std::min<size_t>(ids.size(), 80);
+        std::string formBody = "track-ids=";
+        for (size_t i = 0; i < limit; ++i) {
+            if (i > 0) {
+                formBody.push_back(',');
+            }
+            formBody.append(EncodeUriComponent(ids[i]));
+        }
+
+        HttpRequest metaReq;
+        metaReq.method = "POST";
+        metaReq.url = std::string(kApiBaseUrl) + "/tracks";
+        metaReq.headers = BuildApiHeaders();
+        metaReq.contentType = "application/x-www-form-urlencoded";
+        metaReq.body = std::move(formBody);
+        metaReq.timeoutMs = kDefaultTimeoutMs;
+
+        const HttpResponse metaResp = ExecuteBackendRequest(metaReq, cancel);
+        if (metaResp.cancelled) {
+            return MakeCancelledResult<std::vector<TrackInfo>>(metaResp.statusCode);
+        }
+        if (metaResp.networkError || metaResp.statusCode < 200 || metaResp.statusCode >= 300) {
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork, metaResp.statusCode);
+        }
+
+        const std::string metaBody(
+            reinterpret_cast<const char*>(metaResp.body.data()),
+            metaResp.body.size());
+        auto tracks = ParseTracksListJson(metaBody);
+        for (auto& t : tracks) {
+            t.liked = true;
+        }
+        ApiResult<std::vector<TrackInfo>> okRes;
+        okRes.value = std::move(tracks);
+        okRes.httpStatus = metaResp.statusCode;
+        return okRes;
+    } catch (...) {
+        return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork);
+    }
+}
+
+ApiResult<std::vector<PlaylistSummary>> YandexMusicClient::GetUserPlaylists(
+    std::string_view uid,
+    const std::atomic<bool>& cancel) {
+    try {
+        if (cancel.load(std::memory_order_acquire)) {
+            return MakeCancelledResult<std::vector<PlaylistSummary>>();
+        }
+        if (uid.empty()) {
+            return MakeErrorResult<std::vector<PlaylistSummary>>(StatusCode::NetworkError, kErrNetwork);
+        }
+
+        HttpRequest req;
+        req.method = "GET";
+        req.url = std::string(kApiBaseUrl) + "/users/" + EncodeUriComponent(uid) + "/playlists/list";
+        req.headers = BuildApiHeaders();
+        req.timeoutMs = kDefaultTimeoutMs;
+
+        const HttpResponse resp = ExecuteBackendRequest(req, cancel);
+        if (resp.cancelled) {
+            return MakeCancelledResult<std::vector<PlaylistSummary>>(resp.statusCode);
+        }
+        if (resp.networkError) {
+            LogWarn("YandexMusicClient network error on /playlists/list: " + resp.errorDetail);
+            return MakeErrorResult<std::vector<PlaylistSummary>>(StatusCode::NetworkError, kErrNetwork);
+        }
+        if (resp.statusCode == 401 || resp.statusCode == 403) {
+            return MakeErrorResult<std::vector<PlaylistSummary>>(StatusCode::AuthError, kErrAuthInvalid, resp.statusCode);
+        }
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+            return MakeErrorResult<std::vector<PlaylistSummary>>(StatusCode::NetworkError, kErrNetwork, resp.statusCode);
+        }
+
+        const std::string body(reinterpret_cast<const char*>(resp.body.data()), resp.body.size());
+        ApiResult<std::vector<PlaylistSummary>> okRes;
+        okRes.value = ParseUserPlaylistsJson(body);
+        okRes.httpStatus = resp.statusCode;
+        return okRes;
+    } catch (...) {
+        return MakeErrorResult<std::vector<PlaylistSummary>>(StatusCode::NetworkError, kErrNetwork);
+    }
+}
+
+ApiResult<std::vector<TrackInfo>> YandexMusicClient::GetPlaylistTracks(
+    std::string_view uid,
+    std::string_view kind,
+    const std::atomic<bool>& cancel) {
+    try {
+        if (cancel.load(std::memory_order_acquire)) {
+            return MakeCancelledResult<std::vector<TrackInfo>>();
+        }
+        if (uid.empty() || kind.empty()) {
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork);
+        }
+
+        HttpRequest req;
+        req.method = "GET";
+        req.url = std::string(kApiBaseUrl) + "/users/" + EncodeUriComponent(uid) +
+                  "/playlists/" + EncodeUriComponent(kind);
+        req.headers = BuildApiHeaders();
+        req.timeoutMs = kDefaultTimeoutMs;
+
+        const HttpResponse resp = ExecuteBackendRequest(req, cancel);
+        if (resp.cancelled) {
+            return MakeCancelledResult<std::vector<TrackInfo>>(resp.statusCode);
+        }
+        if (resp.networkError) {
+            LogWarn("YandexMusicClient network error on /playlists/{kind}: " + resp.errorDetail);
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork);
+        }
+        if (resp.statusCode == 401 || resp.statusCode == 403) {
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::AuthError, kErrAuthInvalid, resp.statusCode);
+        }
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+            return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork, resp.statusCode);
+        }
+
+        const std::string body(reinterpret_cast<const char*>(resp.body.data()), resp.body.size());
+        ApiResult<std::vector<TrackInfo>> okRes;
+        okRes.value = ParsePlaylistTracksJson(body);
+        okRes.httpStatus = resp.statusCode;
+        return okRes;
+    } catch (...) {
+        return MakeErrorResult<std::vector<TrackInfo>>(StatusCode::NetworkError, kErrNetwork);
+    }
+}
+
 } // namespace yw

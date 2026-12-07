@@ -3,6 +3,7 @@
 #include "core/YandexProtocol.hpp"
 
 #include <algorithm>
+#include <random>
 #include <utility>
 
 namespace yw {
@@ -44,7 +45,21 @@ WaveController::WaveController(
       client_(std::move(client)),
       streamServer_(streamServer),
       logger_(logger),
-      skipDebounceWindow_(std::max(std::chrono::milliseconds(0), skipDebounceWindow)) {}
+      skipDebounceWindow_(std::max(std::chrono::milliseconds(0), skipDebounceWindow)) {
+    if (IsValidWaveSettings(config_.defaultWaveSettings)) {
+        snapshot_.settings = config_.defaultWaveSettings;
+        confirmedSettings_ = config_.defaultWaveSettings;
+    }
+    snapshot_.preferredBitrateKbps = config_.preferredBitrateKbps;
+    activeSourceType_ = (config_.sourceType == "likes" || config_.sourceType == "playlist")
+                            ? config_.sourceType
+                            : "wave";
+    activePlaylistKind_ = config_.playlistKind;
+    activePlaylistTitle_ = config_.playlistTitle;
+    snapshot_.sourceType = activeSourceType_;
+    snapshot_.playlistKind = activePlaylistKind_;
+    snapshot_.playlistTitle = activePlaylistTitle_;
+}
 
 WaveController::~WaveController() {
     Stop();
@@ -114,14 +129,20 @@ void WaveController::Start() {
     sessionInitialized_ = false;
     needsRecovery_ = false;
     authFailed_ = false;
+    playlistsFetched_ = false;
     queue_.clear();
+    history_.clear();
     currentTrack_ = {};
     hasCurrentTrack_ = false;
     trackGeneration_ = 0;
     lastFetchedTrackId_.clear();
     lastSkippedTrackId_.clear();
     lastDislikedTrackId_.clear();
-    confirmedSettings_ = WaveSettings{};
+    if (IsValidWaveSettings(config_.defaultWaveSettings)) {
+        confirmedSettings_ = config_.defaultWaveSettings;
+    } else {
+        confirmedSettings_ = WaveSettings{};
+    }
     ResetBackoff();
 
     auto gate = std::make_shared<CallbackGate>();
@@ -198,6 +219,29 @@ void WaveController::RequestSkip() {
             retryWakeRequested_ = true;
         }
         commands_.push_back(Command{CommandType::Skip, expectedGen});
+    }
+    cv_.notify_one();
+}
+
+void WaveController::RequestPrevious() {
+    if (ShouldCancel()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (!snapshot_.canGoPrevious || IsFatalStationStatus(snapshot_.status)) {
+            return;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_) {
+            return;
+        }
+        if (inBackoffWait_) {
+            retryWakeRequested_ = true;
+        }
+        commands_.push_back(Command{CommandType::Previous});
     }
     cv_.notify_one();
 }
@@ -332,6 +376,115 @@ void WaveController::RequestSetWaveSettings(const WaveSettings& settings) {
         commands_.push_back(std::move(cmd));
     }
     cv_.notify_one();
+}
+
+void WaveController::RequestSetSource(
+    std::string sourceType,
+    std::string playlistKind,
+    std::string playlistTitle) {
+    if (ShouldCancel()) {
+        return;
+    }
+    if (sourceType != "wave" && sourceType != "likes" && sourceType != "playlist") {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (IsFatalStationStatus(snapshot_.status)) {
+            return;
+        }
+        config_.sourceType = sourceType;
+        config_.playlistKind = playlistKind;
+        config_.playlistTitle = playlistTitle;
+        snapshot_.sourceType = sourceType;
+        snapshot_.playlistKind = playlistKind;
+        snapshot_.playlistTitle = playlistTitle;
+        ++snapshot_.revision;
+    }
+    PersistPreferences();
+
+    Command cmd;
+    cmd.type = CommandType::SetSource;
+    cmd.sourceType = std::move(sourceType);
+    cmd.playlistKind = std::move(playlistKind);
+    cmd.playlistTitle = std::move(playlistTitle);
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_) {
+            return;
+        }
+        if (inBackoffWait_) {
+            retryWakeRequested_ = true;
+        }
+        commands_.push_back(std::move(cmd));
+    }
+    cv_.notify_one();
+}
+
+void WaveController::RequestSelectPlaylistByIndex(int32_t index) {
+    if (index < 0) {
+        return;
+    }
+    std::string kind;
+    std::string title;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        const size_t idx = static_cast<size_t>(index);
+        if (idx >= snapshot_.playlists.size()) {
+            return;
+        }
+        kind = snapshot_.playlists[idx].kind;
+        title = snapshot_.playlists[idx].title;
+    }
+    RequestSetSource("playlist", std::move(kind), std::move(title));
+}
+
+void WaveController::ToggleBitrate() {
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        config_.preferredBitrateKbps = (config_.preferredBitrateKbps >= 320) ? 192u : 320u;
+        snapshot_.preferredBitrateKbps = config_.preferredBitrateKbps;
+        ++snapshot_.revision;
+    }
+    PersistPreferences();
+}
+
+void WaveController::SetConfigPath(std::filesystem::path path) {
+    std::lock_guard<std::mutex> stateLock(stateMutex_);
+    configPath_ = std::move(path);
+}
+
+bool WaveController::GetCombatRadioSaved() const {
+    std::lock_guard<std::mutex> stateLock(stateMutex_);
+    return config_.combatRadioMode;
+}
+
+void WaveController::SetCombatRadioSaved(bool enabled) {
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (config_.combatRadioMode == enabled) {
+            return;
+        }
+        config_.combatRadioMode = enabled;
+    }
+    PersistPreferences();
+}
+
+void WaveController::PersistPreferences() {
+    std::filesystem::path pathCopy;
+    Config cfgCopy;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (configPath_.empty()) {
+            return;
+        }
+        pathCopy = configPath_;
+        cfgCopy = config_;
+    }
+    std::string err;
+    if (!SaveUserPreferencesToFile(pathCopy, cfgCopy, err)) {
+        LogWarn("WaveController failed to persist preferences: " + err);
+    }
 }
 
 void WaveController::SetStationActive(bool active) {
@@ -527,7 +680,9 @@ void WaveController::WorkerLoop() {
                     sessionInitialized_ = false;
                     needsRecovery_ = false;
                     uid_.clear();
+                    playlistsFetched_ = false;
                     queue_.clear();
+                    history_.clear();
                     commands_.clear();
                     skipPending_ = false;
                     dislikePending_ = false;
@@ -633,16 +788,26 @@ bool WaveController::InitializeSession() {
         uid_ = statusRes.value->uid;
     }
 
+    FetchUserPlaylistsOnce();
+
+    if (activeSourceType_ == "wave" &&
+        IsValidWaveSettings(confirmedSettings_) &&
+        !(confirmedSettings_ == WaveSettings{})) {
+        (void)client_->UpdateWaveSettings(confirmedSettings_, cancelFlag_);
+    }
+
     if (queue_.empty()) {
-        const DownloadOutcome batchOutcome = FetchBatchIntoQueue("", true);
+        const DownloadOutcome batchOutcome = LoadActiveSourceIntoQueue(true);
         if (batchOutcome != DownloadOutcome::Loaded) {
             return false;
         }
 
-        const std::string initialBatchId = queue_.front().batchId;
-        bool authErr = false;
-        if (!SendFeedbackChecked("radioStarted", "", initialBatchId, 0.0, authErr)) {
-            return false;
+        if (activeSourceType_ == "wave" && !queue_.empty()) {
+            const std::string initialBatchId = queue_.front().batchId;
+            bool authErr = false;
+            if (!SendFeedbackChecked("radioStarted", "", initialBatchId, 0.0, authErr)) {
+                return false;
+            }
         }
     }
 
@@ -659,6 +824,9 @@ void WaveController::ProcessCommand(const Command& cmd) {
     case CommandType::Skip:
         HandleSkip(cmd);
         break;
+    case CommandType::Previous:
+        HandlePrevious();
+        break;
     case CommandType::PlayQueued:
         HandlePlayQueued(cmd);
         break;
@@ -670,6 +838,9 @@ void WaveController::ProcessCommand(const Command& cmd) {
         break;
     case CommandType::SetWaveSettings:
         HandleSetWaveSettings(cmd);
+        break;
+    case CommandType::SetSource:
+        HandleSetSource(cmd);
         break;
     case CommandType::TrackEnded:
         HandleTrackEnded(cmd);
@@ -695,6 +866,7 @@ void WaveController::HandleSkip(const Command& cmd) {
             }
         }
 
+        PushCurrentToHistory();
         hasCurrentTrack_ = false;
         const bool advanced = AdvanceToNextTrack();
         {
@@ -713,6 +885,58 @@ void WaveController::HandleSkip(const Command& cmd) {
 
     std::lock_guard<std::mutex> queueLock(queueMutex_);
     skipPending_ = false;
+}
+
+void WaveController::PushCurrentToHistory() {
+    if (!hasCurrentTrack_ || currentTrack_.info.id.empty()) {
+        return;
+    }
+    constexpr size_t kMaxHistory = 10;
+    constexpr size_t kKeepAudioCount = 3;
+    QueuedTrack entry = currentTrack_;
+    history_.push_back(std::move(entry));
+    while (history_.size() > kMaxHistory) {
+        history_.pop_front();
+    }
+    if (history_.size() > kKeepAudioCount) {
+        for (size_t i = 0; i + kKeepAudioCount < history_.size(); ++i) {
+            history_[i].audio.reset();
+        }
+    }
+}
+
+void WaveController::HandlePrevious() {
+    if (history_.empty()) {
+        return;
+    }
+    QueuedTrack prev = std::move(history_.back());
+    history_.pop_back();
+
+    if (hasCurrentTrack_ && !currentTrack_.info.id.empty()) {
+        queue_.push_front(currentTrack_);
+    }
+
+    std::shared_ptr<const SanitizedTrack> audio = prev.audio;
+    if (!audio) {
+        const TrackDownloadResult dl = DownloadAndSanitizeTrack(prev.info);
+        if (dl.outcome == DownloadOutcome::Cancelled) {
+            return;
+        }
+        if (dl.outcome == DownloadOutcome::AuthError) {
+            SetAuthErrorState(dl.errorMessage);
+            return;
+        }
+        if (dl.outcome != DownloadOutcome::Loaded) {
+            SetNetworkErrorState(dl.errorMessage);
+            PublishQueueSnapshot();
+            return;
+        }
+        audio = dl.audio;
+        prev.audio = audio;
+    }
+
+    hasCurrentTrack_ = false;
+    LoadTrackOntoServer(prev, audio);
 }
 
 void WaveController::HandlePlayQueued(const Command& cmd) {
@@ -734,6 +958,7 @@ void WaveController::HandlePlayQueued(const Command& cmd) {
         }
     }
 
+    PushCurrentToHistory();
     for (int32_t i = 0; i < cmd.queueIndex && !queue_.empty(); ++i) {
         queue_.pop_front();
     }
@@ -787,6 +1012,7 @@ void WaveController::HandleDislike(const Command& cmd) {
             }
         }
 
+        PushCurrentToHistory();
         hasCurrentTrack_ = false;
         const bool advanced = AdvanceToNextTrack();
         {
@@ -871,6 +1097,24 @@ void WaveController::HandleSetWaveSettings(const Command& cmd) {
     }
 
     confirmedSettings_ = cmd.settings;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        config_.defaultWaveSettings = cmd.settings;
+    }
+    PersistPreferences();
+    activeSourceType_ = "wave";
+    activePlaylistKind_.clear();
+    activePlaylistTitle_.clear();
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        config_.sourceType = "wave";
+        config_.playlistKind.clear();
+        config_.playlistTitle.clear();
+        snapshot_.sourceType = "wave";
+        snapshot_.playlistKind.clear();
+        snapshot_.playlistTitle.clear();
+        ++snapshot_.revision;
+    }
     queue_.clear();
     PublishQueueSnapshot();
     lastFetchedTrackId_.clear();
@@ -895,6 +1139,34 @@ void WaveController::HandleSetWaveSettings(const Command& cmd) {
     }
 }
 
+void WaveController::HandleSetSource(const Command& cmd) {
+    activeSourceType_ = cmd.sourceType;
+    activePlaylistKind_ = cmd.playlistKind;
+    activePlaylistTitle_ = cmd.playlistTitle;
+    queue_.clear();
+    lastFetchedTrackId_.clear();
+    PublishQueueSnapshot();
+
+    const DownloadOutcome outcome = LoadActiveSourceIntoQueue(true);
+    if (outcome != DownloadOutcome::Loaded) {
+        if (!ShouldCancel() && !authFailed_) {
+            needsRecovery_ = true;
+        }
+        return;
+    }
+
+    PushCurrentToHistory();
+    hasCurrentTrack_ = false;
+    if (AdvanceToNextTrack()) {
+        needsRecovery_ = false;
+        ResetBackoff();
+        RefillQueueIfNeeded();
+        PrefetchNextTrack();
+    } else if (!ShouldCancel() && !authFailed_) {
+        needsRecovery_ = true;
+    }
+}
+
 void WaveController::HandleTrackEnded(const Command& cmd) {
     if (!hasCurrentTrack_ || cmd.trackGeneration != trackGeneration_) {
         return;
@@ -913,6 +1185,7 @@ void WaveController::HandleTrackEnded(const Command& cmd) {
         }
     }
 
+    PushCurrentToHistory();
     hasCurrentTrack_ = false;
     if (AdvanceToNextTrack()) {
         needsRecovery_ = false;
@@ -934,7 +1207,9 @@ bool WaveController::AdvanceToNextTrack() {
                 return false;
             }
             refilledDuringRecovery = true;
-            const DownloadOutcome batchOutcome = FetchBatchIntoQueue(lastFetchedTrackId_, false);
+            const DownloadOutcome batchOutcome = (activeSourceType_ == "wave")
+                ? FetchBatchIntoQueue(lastFetchedTrackId_, false)
+                : LoadActiveSourceIntoQueue(false);
             if (batchOutcome != DownloadOutcome::Loaded) {
                 return false;
             }
@@ -1021,6 +1296,11 @@ bool WaveController::LoadTrackOntoServer(
 
 void WaveController::RefillQueueIfNeeded() {
     if (ShouldCancel() || authFailed_ || queue_.size() > kQueueRefillThreshold) {
+        return;
+    }
+
+    if (activeSourceType_ != "wave") {
+        (void)LoadActiveSourceIntoQueue(false);
         return;
     }
 
@@ -1114,12 +1394,111 @@ WaveController::DownloadOutcome WaveController::FetchBatchIntoQueue(
     return DownloadOutcome::Loaded;
 }
 
+void WaveController::FetchUserPlaylistsOnce() {
+    if (playlistsFetched_ || uid_.empty() || ShouldCancel()) {
+        return;
+    }
+    playlistsFetched_ = true;
+    const auto res = client_->GetUserPlaylists(uid_, cancelFlag_);
+    if (!res.Ok() || !res.value.has_value()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    snapshot_.playlists = *res.value;
+    ++snapshot_.revision;
+}
+
+WaveController::DownloadOutcome WaveController::LoadActiveSourceIntoQueue(bool resetQueue) {
+    if (activeSourceType_ == "likes") {
+        const auto res = client_->GetLikedTracks(uid_, cancelFlag_);
+        if (res.cancelled || ShouldCancel()) {
+            return DownloadOutcome::Cancelled;
+        }
+        if (!res.Ok()) {
+            if (res.errorStatus == StatusCode::AuthError) {
+                SetAuthErrorState(res.errorMessage);
+                return DownloadOutcome::AuthError;
+            }
+            SetNetworkErrorState(res.errorMessage);
+            return DownloadOutcome::NetworkError;
+        }
+        if (res.value->empty()) {
+            LogWarn("WaveController likes list is empty; falling back to wave");
+            activeSourceType_ = "wave";
+            {
+                std::lock_guard<std::mutex> lock(stateMutex_);
+                snapshot_.sourceType = "wave";
+                config_.sourceType = "wave";
+                ++snapshot_.revision;
+            }
+            return FetchBatchIntoQueue("", resetQueue);
+        }
+        if (resetQueue) {
+            queue_.clear();
+        }
+        auto tracks = *res.value;
+        std::mt19937 rng(static_cast<uint32_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::shuffle(tracks.begin(), tracks.end(), rng);
+        for (const auto& t : tracks) {
+            queue_.push_back(QueuedTrack{t, "", nullptr});
+        }
+        PublishQueueSnapshot();
+        return DownloadOutcome::Loaded;
+    }
+
+    if (activeSourceType_ == "playlist" && !activePlaylistKind_.empty()) {
+        const auto res = client_->GetPlaylistTracks(uid_, activePlaylistKind_, cancelFlag_);
+        if (res.cancelled || ShouldCancel()) {
+            return DownloadOutcome::Cancelled;
+        }
+        if (!res.Ok()) {
+            if (res.errorStatus == StatusCode::AuthError) {
+                SetAuthErrorState(res.errorMessage);
+                return DownloadOutcome::AuthError;
+            }
+            SetNetworkErrorState(res.errorMessage);
+            return DownloadOutcome::NetworkError;
+        }
+        if (res.value->empty()) {
+            LogWarn("WaveController playlist is empty; falling back to wave");
+            activeSourceType_ = "wave";
+            activePlaylistKind_.clear();
+            activePlaylistTitle_.clear();
+            {
+                std::lock_guard<std::mutex> lock(stateMutex_);
+                snapshot_.sourceType = "wave";
+                snapshot_.playlistKind.clear();
+                snapshot_.playlistTitle.clear();
+                config_.sourceType = "wave";
+                ++snapshot_.revision;
+            }
+            return FetchBatchIntoQueue("", resetQueue);
+        }
+        if (resetQueue) {
+            queue_.clear();
+        }
+        for (const auto& t : *res.value) {
+            queue_.push_back(QueuedTrack{t, "", nullptr});
+        }
+        PublishQueueSnapshot();
+        return DownloadOutcome::Loaded;
+    }
+
+    return FetchBatchIntoQueue("", resetQueue);
+}
+
 WaveController::TrackDownloadResult WaveController::DownloadAndSanitizeTrack(
     const TrackInfo& track) {
     TrackDownloadResult out;
 
+    uint32_t bitrateKbps = 192;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        bitrateKbps = config_.preferredBitrateKbps;
+    }
     const auto urlRes =
-        client_->ResolveTrackMp3Url(track.id, config_.preferredBitrateKbps, cancelFlag_);
+        client_->ResolveTrackMp3Url(track.id, bitrateKbps, cancelFlag_);
     if (urlRes.cancelled || ShouldCancel()) {
         out.outcome = DownloadOutcome::Cancelled;
         return out;
@@ -1197,6 +1576,7 @@ void WaveController::PublishLoadedTrack(const TrackInfo& track) {
         for (size_t i = 0; i < limit; ++i) {
             snapshot_.upcomingTracks.push_back(queue_[i].info);
         }
+        snapshot_.canGoPrevious = !history_.empty();
         ++snapshot_.revision;
     }
     {
@@ -1217,6 +1597,7 @@ void WaveController::PublishQueueSnapshot() {
     for (size_t i = 0; i < limit; ++i) {
         snapshot_.upcomingTracks.push_back(queue_[i].info);
     }
+    snapshot_.canGoPrevious = !history_.empty();
     ++snapshot_.revision;
 }
 

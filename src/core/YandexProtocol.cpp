@@ -539,4 +539,192 @@ bool IsValidWaveSettings(const WaveSettings& settings) {
            ContainsValue(settings.language, kAllowedLanguage);
 }
 
+namespace {
+
+std::optional<TrackInfo> ParseSingleTrackObject(const nlohmann::json& trackObj) {
+    if (!trackObj.is_object()) {
+        return std::nullopt;
+    }
+    const auto idIt = trackObj.find("id");
+    if (idIt == trackObj.end()) {
+        return std::nullopt;
+    }
+    TrackInfo track;
+    track.id = ExtractIdString(*idIt);
+    if (track.id.empty()) {
+        return std::nullopt;
+    }
+
+    if (const auto albumsIt = trackObj.find("albums");
+        albumsIt != trackObj.end() && albumsIt->is_array() && !albumsIt->empty()) {
+        const auto& firstAlbum = (*albumsIt)[0];
+        if (firstAlbum.is_object()) {
+            if (const auto albumIdIt = firstAlbum.find("id"); albumIdIt != firstAlbum.end()) {
+                track.albumId = ExtractIdString(*albumIdIt);
+            }
+        }
+    }
+
+    if (const auto titleIt = trackObj.find("title");
+        titleIt != trackObj.end() && titleIt->is_string()) {
+        track.title = titleIt->get_ref<const std::string&>();
+    }
+
+    if (const auto artistsIt = trackObj.find("artists");
+        artistsIt != trackObj.end() && artistsIt->is_array()) {
+        for (const auto& artistObj : *artistsIt) {
+            if (!artistObj.is_object()) {
+                continue;
+            }
+            const auto nameIt = artistObj.find("name");
+            if (nameIt == artistObj.end() || !nameIt->is_string()) {
+                continue;
+            }
+            const std::string& name = nameIt->get_ref<const std::string&>();
+            if (name.empty()) {
+                continue;
+            }
+            if (!track.artist.empty()) {
+                track.artist.append(", ");
+            }
+            track.artist.append(name);
+        }
+    }
+
+    if (const auto durIt = trackObj.find("durationMs"); durIt != trackObj.end()) {
+        track.durationMs = ExtractUint32(*durIt, 0);
+    }
+    return track;
+}
+
+} // namespace
+
+std::vector<std::string> ParseLikedTrackIdsJson(std::string_view json) {
+    std::vector<std::string> out;
+    try {
+        const auto root = nlohmann::json::parse(json, nullptr, false);
+        if (root.is_discarded() || !root.is_object()) {
+            return out;
+        }
+        const auto resIt = root.find("result");
+        if (resIt == root.end() || !resIt->is_object()) {
+            return out;
+        }
+        const auto libIt = resIt->find("library");
+        if (libIt == resIt->end() || !libIt->is_object()) {
+            return out;
+        }
+        const auto tracksIt = libIt->find("tracks");
+        if (tracksIt == libIt->end() || !tracksIt->is_array()) {
+            return out;
+        }
+        out.reserve(tracksIt->size());
+        for (const auto& item : *tracksIt) {
+            if (!item.is_object()) {
+                continue;
+            }
+            const auto idIt = item.find("id");
+            if (idIt == item.end()) {
+                continue;
+            }
+            std::string id = ExtractIdString(*idIt);
+            if (!id.empty()) {
+                out.push_back(std::move(id));
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
+std::vector<TrackInfo> ParseTracksListJson(std::string_view json) {
+    std::vector<TrackInfo> out;
+    try {
+        const auto root = nlohmann::json::parse(json, nullptr, false);
+        if (root.is_discarded() || !root.is_object()) {
+            return out;
+        }
+        const auto resIt = root.find("result");
+        if (resIt == root.end() || !resIt->is_array()) {
+            return out;
+        }
+        out.reserve(resIt->size());
+        for (const auto& item : *resIt) {
+            auto parsed = ParseSingleTrackObject(item);
+            if (parsed.has_value()) {
+                out.push_back(std::move(*parsed));
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
+std::vector<PlaylistSummary> ParseUserPlaylistsJson(std::string_view json) {
+    std::vector<PlaylistSummary> out;
+    try {
+        const auto root = nlohmann::json::parse(json, nullptr, false);
+        if (root.is_discarded() || !root.is_object()) {
+            return out;
+        }
+        const auto resIt = root.find("result");
+        if (resIt == root.end() || !resIt->is_array()) {
+            return out;
+        }
+        for (const auto& item : *resIt) {
+            if (!item.is_object()) {
+                continue;
+            }
+            const auto kindIt = item.find("kind");
+            const auto titleIt = item.find("title");
+            if (kindIt == item.end() || titleIt == item.end() || !titleIt->is_string()) {
+                continue;
+            }
+            PlaylistSummary p;
+            p.kind = ExtractIdString(*kindIt);
+            p.title = titleIt->get_ref<const std::string&>();
+            if (const auto cntIt = item.find("trackCount"); cntIt != item.end()) {
+                p.trackCount = static_cast<int32_t>(ExtractUint32(*cntIt, 0));
+            }
+            if (!p.kind.empty() && !p.title.empty() && p.trackCount > 0) {
+                out.push_back(std::move(p));
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
+std::vector<TrackInfo> ParsePlaylistTracksJson(std::string_view json) {
+    std::vector<TrackInfo> out;
+    try {
+        const auto root = nlohmann::json::parse(json, nullptr, false);
+        if (root.is_discarded() || !root.is_object()) {
+            return out;
+        }
+        const auto resIt = root.find("result");
+        if (resIt == root.end() || !resIt->is_object()) {
+            return out;
+        }
+        const auto tracksIt = resIt->find("tracks");
+        if (tracksIt == resIt->end() || !tracksIt->is_array()) {
+            return out;
+        }
+        out.reserve(tracksIt->size());
+        for (const auto& item : *tracksIt) {
+            if (!item.is_object()) {
+                continue;
+            }
+            const auto trackIt = item.find("track");
+            const nlohmann::json& obj = (trackIt != item.end() && trackIt->is_object()) ? *trackIt : item;
+            auto parsed = ParseSingleTrackObject(obj);
+            if (parsed.has_value()) {
+                out.push_back(std::move(*parsed));
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
 } // namespace yw

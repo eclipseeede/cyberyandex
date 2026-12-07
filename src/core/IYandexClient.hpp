@@ -83,6 +83,31 @@ public:
         const WaveSettings& settings,
         const std::atomic<bool>& cancel) = 0;
 
+    virtual ApiResult<std::vector<TrackInfo>> GetLikedTracks(
+        std::string_view /*uid*/,
+        const std::atomic<bool>& /*cancel*/) {
+        ApiResult<std::vector<TrackInfo>> r;
+        r.value = std::vector<TrackInfo>{};
+        return r;
+    }
+
+    virtual ApiResult<std::vector<PlaylistSummary>> GetUserPlaylists(
+        std::string_view /*uid*/,
+        const std::atomic<bool>& /*cancel*/) {
+        ApiResult<std::vector<PlaylistSummary>> r;
+        r.value = std::vector<PlaylistSummary>{};
+        return r;
+    }
+
+    virtual ApiResult<std::vector<TrackInfo>> GetPlaylistTracks(
+        std::string_view /*uid*/,
+        std::string_view /*kind*/,
+        const std::atomic<bool>& /*cancel*/) {
+        ApiResult<std::vector<TrackInfo>> r;
+        r.value = std::vector<TrackInfo>{};
+        return r;
+    }
+
     virtual void SetOAuthToken(std::string /*token*/) {}
 };
 

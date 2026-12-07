@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -39,15 +40,22 @@ public:
     StateSnapshot GetSnapshot() const;
 
     void RequestSkip();
+    void RequestPrevious();
     void RequestPlayQueuedTrack(int32_t index);
     void RequestToggleLike();
     void RequestDislike();
     void RequestSetWaveSettings(const WaveSettings& settings);
+    void RequestSetSource(std::string sourceType, std::string playlistKind = {}, std::string playlistTitle = {});
+    void RequestSelectPlaylistByIndex(int32_t index);
+    void ToggleBitrate();
     void SetStationActive(bool active);
     void ToggleUserPause();
     bool IsUserPaused() const;
     void RequestReconnect();
     void UpdateToken(std::string newToken);
+    void SetConfigPath(std::filesystem::path path);
+    bool GetCombatRadioSaved() const;
+    void SetCombatRadioSaved(bool enabled);
     bool HasToken() const;
     std::string GetMaskedToken() const;
     double GetTrackElapsedSeconds() const;
@@ -55,10 +63,12 @@ public:
 private:
     enum class CommandType {
         Skip,
+        Previous,
         PlayQueued,
         ToggleLike,
         Dislike,
         SetWaveSettings,
+        SetSource,
         TrackEnded,
     };
 
@@ -71,6 +81,9 @@ private:
         WaveSettings settings;
         uint64_t requestSeq{0};
         int32_t queueIndex{-1};
+        std::string sourceType;
+        std::string playlistKind;
+        std::string playlistTitle;
     };
 
     struct QueuedTrack {
@@ -103,17 +116,23 @@ private:
     bool InitializeSession();
     void ProcessCommand(const Command& cmd);
     void HandleSkip(const Command& cmd);
+    void HandlePrevious();
     void HandlePlayQueued(const Command& cmd);
     void HandleDislike(const Command& cmd);
     void HandleToggleLike(const Command& cmd);
     void HandleSetWaveSettings(const Command& cmd);
+    void HandleSetSource(const Command& cmd);
     void HandleTrackEnded(const Command& cmd);
 
     bool AdvanceToNextTrack();
     bool LoadTrackOntoServer(const QueuedTrack& item, const std::shared_ptr<const SanitizedTrack>& audio);
+    void PushCurrentToHistory();
     void RefillQueueIfNeeded();
     void PrefetchNextTrack();
     DownloadOutcome FetchBatchIntoQueue(std::string_view lastTrackId, bool resetQueue);
+    DownloadOutcome LoadActiveSourceIntoQueue(bool resetQueue);
+    void FetchUserPlaylistsOnce();
+    void PersistPreferences();
     TrackDownloadResult DownloadAndSanitizeTrack(const TrackInfo& track);
 
     void NotifyTrackEnded(uint64_t trackGen);
@@ -180,6 +199,7 @@ private:
     bool needsRecovery_{false};
     bool authFailed_{false};
     std::deque<QueuedTrack> queue_;
+    std::deque<QueuedTrack> history_;
     QueuedTrack currentTrack_;
     bool hasCurrentTrack_{false};
     uint64_t trackGeneration_{0};
@@ -187,6 +207,11 @@ private:
     std::string lastSkippedTrackId_;
     std::string lastDislikedTrackId_;
     WaveSettings confirmedSettings_;
+    std::string activeSourceType_{"wave"};
+    std::string activePlaylistKind_;
+    std::string activePlaylistTitle_;
+    bool playlistsFetched_{false};
+    std::filesystem::path configPath_;
     std::chrono::milliseconds currentBackoff_{std::chrono::milliseconds(200)};
 };
 

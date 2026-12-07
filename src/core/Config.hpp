@@ -14,6 +14,11 @@ struct Config {
     uint32_t preferredBitrateKbps{192};
     bool pauseWhenInactive{true};
     std::string stationName{"Моя волна"};
+    WaveSettings defaultWaveSettings{};
+    bool combatRadioMode{false};
+    std::string sourceType{"wave"};
+    std::string playlistKind;
+    std::string playlistTitle;
 };
 
 struct ConfigLoadResult {
@@ -29,6 +34,10 @@ std::string MaskOAuthToken(std::string_view token);
 bool SaveOAuthTokenToFile(
     const std::filesystem::path& path,
     std::string_view token,
+    std::string& outError);
+bool SaveUserPreferencesToFile(
+    const std::filesystem::path& path,
+    const Config& config,
     std::string& outError);
 
 } // namespace yw

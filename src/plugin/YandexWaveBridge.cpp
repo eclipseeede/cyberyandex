@@ -319,10 +319,113 @@ int32_t YandexWaveBridge::GetQueueTrackDurationSeconds(int32_t index) {
     }
 }
 
+bool YandexWaveBridge::CanGoPrevious() {
+    try {
+        return GetSnapshotOrDefault().canGoPrevious;
+    } catch (...) {
+        return false;
+    }
+}
+
+int32_t YandexWaveBridge::GetBitrateKbps() {
+    try {
+        return static_cast<int32_t>(GetSnapshotOrDefault().preferredBitrateKbps);
+    } catch (...) {
+        return 192;
+    }
+}
+
+bool YandexWaveBridge::GetCombatRadioSaved() {
+    try {
+        bool saved = false;
+        WithController([&saved](const yw::WaveController& controller) {
+            saved = controller.GetCombatRadioSaved();
+        });
+        return saved;
+    } catch (...) {
+        return false;
+    }
+}
+
+Red::CString YandexWaveBridge::GetSourceType() {
+    try {
+        return ToRedString(GetSnapshotOrDefault().sourceType);
+    } catch (...) {
+        return ToRedString("wave");
+    }
+}
+
+Red::CString YandexWaveBridge::GetActiveSourceLabel() {
+    try {
+        const auto snap = GetSnapshotOrDefault();
+        if (snap.sourceType == "likes") {
+            return ToRedString("Мне нравится");
+        }
+        if (snap.sourceType == "playlist") {
+            if (!snap.playlistTitle.empty()) {
+                return ToRedString("Плейлист: " + snap.playlistTitle);
+            }
+            return ToRedString("Плейлист");
+        }
+        return ToRedString("Моя волна");
+    } catch (...) {
+        return ToRedString("Моя волна");
+    }
+}
+
+int32_t YandexWaveBridge::GetPlaylistCount() {
+    try {
+        return static_cast<int32_t>(GetSnapshotOrDefault().playlists.size());
+    } catch (...) {
+        return 0;
+    }
+}
+
+Red::CString YandexWaveBridge::GetPlaylistTitle(int32_t index) {
+    try {
+        if (index < 0) {
+            return Red::CString{};
+        }
+        const auto snap = GetSnapshotOrDefault();
+        const size_t idx = static_cast<size_t>(index);
+        if (idx >= snap.playlists.size()) {
+            return Red::CString{};
+        }
+        return ToRedString(snap.playlists[idx].title);
+    } catch (...) {
+        return Red::CString{};
+    }
+}
+
+int32_t YandexWaveBridge::GetPlaylistTrackCount(int32_t index) {
+    try {
+        if (index < 0) {
+            return 0;
+        }
+        const auto snap = GetSnapshotOrDefault();
+        const size_t idx = static_cast<size_t>(index);
+        if (idx >= snap.playlists.size()) {
+            return 0;
+        }
+        return snap.playlists[idx].trackCount;
+    } catch (...) {
+        return 0;
+    }
+}
+
 void YandexWaveBridge::Skip() {
     try {
         WithController([](yw::WaveController& controller) {
             controller.RequestSkip();
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::Previous() {
+    try {
+        WithController([](yw::WaveController& controller) {
+            controller.RequestPrevious();
         });
     } catch (...) {
     }
@@ -385,6 +488,51 @@ void YandexWaveBridge::ToggleUserPause() {
     try {
         WithController([](yw::WaveController& controller) {
             controller.ToggleUserPause();
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::ToggleBitrate() {
+    try {
+        WithController([](yw::WaveController& controller) {
+            controller.ToggleBitrate();
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::SetCombatRadioSaved(bool enabled) {
+    try {
+        WithController([enabled](yw::WaveController& controller) {
+            controller.SetCombatRadioSaved(enabled);
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::SetSourceWave() {
+    try {
+        WithController([](yw::WaveController& controller) {
+            controller.RequestSetSource("wave");
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::SetSourceLikes() {
+    try {
+        WithController([](yw::WaveController& controller) {
+            controller.RequestSetSource("likes");
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::SelectPlaylist(int32_t index) {
+    try {
+        WithController([index](yw::WaveController& controller) {
+            controller.RequestSelectPlaylistByIndex(index);
         });
     } catch (...) {
     }
@@ -474,13 +622,27 @@ RTTI_DEFINE_CLASS(YandexWaveBridge, {
     RTTI_METHOD(GetQueueTrackTitle);
     RTTI_METHOD(GetQueueTrackArtist);
     RTTI_METHOD(GetQueueTrackDurationSeconds);
+    RTTI_METHOD(CanGoPrevious);
+    RTTI_METHOD(GetBitrateKbps);
+    RTTI_METHOD(GetCombatRadioSaved);
+    RTTI_METHOD(GetSourceType);
+    RTTI_METHOD(GetActiveSourceLabel);
+    RTTI_METHOD(GetPlaylistCount);
+    RTTI_METHOD(GetPlaylistTitle);
+    RTTI_METHOD(GetPlaylistTrackCount);
     RTTI_METHOD(Skip);
+    RTTI_METHOD(Previous);
     RTTI_METHOD(PlayQueuedTrack);
     RTTI_METHOD(ToggleLike);
     RTTI_METHOD(Dislike);
     RTTI_METHOD(SetWaveSettings);
     RTTI_METHOD(SetStationActive);
     RTTI_METHOD(ToggleUserPause);
+    RTTI_METHOD(ToggleBitrate);
+    RTTI_METHOD(SetCombatRadioSaved);
+    RTTI_METHOD(SetSourceWave);
+    RTTI_METHOD(SetSourceLikes);
+    RTTI_METHOD(SelectPlaylist);
     RTTI_METHOD(Reconnect);
     RTTI_METHOD(OpenTokenBrowser);
     RTTI_METHOD(PasteTokenFromClipboard);

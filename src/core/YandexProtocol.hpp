@@ -36,6 +36,10 @@ struct DownloadXmlManifest {
 
 std::optional<AccountStatus> ParseAccountStatusJson(std::string_view json);
 std::optional<WaveBatch> ParseWaveTracksJson(std::string_view json);
+std::vector<std::string> ParseLikedTrackIdsJson(std::string_view json);
+std::vector<TrackInfo> ParseTracksListJson(std::string_view json);
+std::vector<PlaylistSummary> ParseUserPlaylistsJson(std::string_view json);
+std::vector<TrackInfo> ParsePlaylistTracksJson(std::string_view json);
 std::vector<DownloadInfoEntry> ParseDownloadInfoJson(std::string_view json);
 std::optional<DownloadInfoEntry> SelectBestMp3Entry(
     const std::vector<DownloadInfoEntry>& entries,

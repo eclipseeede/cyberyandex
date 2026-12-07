@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20)
 #   Cyberpunk 2077 2.50 (FileVersion: 3.0.88.46235)
 #   RED4ext v1.31.1 | RadioXL v0.11.0 | AudioXL v0.11.1 | Codeware v1.21.6
 #   Runtime compatibility: RED4EXT_RUNTIME_INDEPENDENT
-project(YandexWave VERSION 1.0.0 LANGUAGES CXX)
+project(YandexWave VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

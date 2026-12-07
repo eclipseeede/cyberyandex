@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
 setlocal
-title CyberYandex v1.0.0 — Установщик для Cyberpunk 2077
+title CyberYandex v1.1.0 — Установщик для Cyberpunk 2077
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$src = '%~dp0'.TrimEnd('\'); & {
   Write-Host '============================================================' -ForegroundColor Cyan
-  Write-Host '   CyberYandex v1.0.0 — Моя волна (Яндекс Музыка)           ' -ForegroundColor Cyan
+  Write-Host '   CyberYandex v1.1.0 — Моя волна (Яндекс Музыка)           ' -ForegroundColor Cyan
   Write-Host '   Автоустановщик для Cyberpunk 2077 2.50                   ' -ForegroundColor Cyan
   Write-Host '============================================================' -ForegroundColor Cyan
   Write-Host ''

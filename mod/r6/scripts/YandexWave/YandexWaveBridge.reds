@@ -24,14 +24,28 @@ public native class YandexWaveBridge extends IScriptable {
   public static native func GetQueueTrackTitle(index: Int32) -> String;
   public static native func GetQueueTrackArtist(index: Int32) -> String;
   public static native func GetQueueTrackDurationSeconds(index: Int32) -> Int32;
+  public static native func CanGoPrevious() -> Bool;
+  public static native func GetBitrateKbps() -> Int32;
+  public static native func GetCombatRadioSaved() -> Bool;
+  public static native func GetSourceType() -> String;
+  public static native func GetActiveSourceLabel() -> String;
+  public static native func GetPlaylistCount() -> Int32;
+  public static native func GetPlaylistTitle(index: Int32) -> String;
+  public static native func GetPlaylistTrackCount(index: Int32) -> Int32;
 
   public static native func Skip() -> Void;
+  public static native func Previous() -> Void;
   public static native func PlayQueuedTrack(index: Int32) -> Void;
   public static native func ToggleLike() -> Void;
   public static native func Dislike() -> Void;
   public static native func SetWaveSettings(mood: String, diversity: String, language: String) -> Void;
   public static native func SetStationActive(active: Bool) -> Void;
   public static native func ToggleUserPause() -> Void;
+  public static native func ToggleBitrate() -> Void;
+  public static native func SetCombatRadioSaved(enabled: Bool) -> Void;
+  public static native func SetSourceWave() -> Void;
+  public static native func SetSourceLikes() -> Void;
+  public static native func SelectPlaylist(index: Int32) -> Void;
   public static native func Reconnect() -> Void;
   public static native func OpenTokenBrowser() -> Void;
   public static native func PasteTokenFromClipboard() -> Bool;
