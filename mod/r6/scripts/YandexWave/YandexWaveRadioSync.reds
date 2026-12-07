@@ -132,8 +132,8 @@ public class YandexWaveRadioSync extends ScriptableService {
     }
     let key: EInputKey = event.GetKey();
     if NotEquals(key, EInputKey.IK_F6)
-      && NotEquals(key, EInputKey.IK_F8)
-      && NotEquals(key, EInputKey.IK_F9) {
+      && NotEquals(key, EInputKey.IK_F7)
+      && NotEquals(key, EInputKey.IK_F8) {
       return;
     }
     if this.IsPreGame() {
@@ -144,7 +144,7 @@ public class YandexWaveRadioSync extends ScriptableService {
       return;
     }
 
-    if Equals(key, EInputKey.IK_F9) {
+    if Equals(key, EInputKey.IK_F7) {
       this.ToggleCombatRadioMode();
       return;
     }

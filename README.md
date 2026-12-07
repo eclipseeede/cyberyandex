@@ -13,9 +13,17 @@
 
 <br/>
 
-![CyberYandex Dual Panel UI](docs/screenshots/dual-panel.jpg)
+![CyberYandex In-Car Night City](docs/screenshots/03-in-car-hud.jpg)
 
 </div>
+
+---
+
+## Скриншоты
+
+| Двойная панель (Настройки + Плеер) | Очередь треков во вкладке `LIBRARY` |
+|---|---|
+| ![Dual Panel UI](docs/screenshots/01-dual-panel.jpg) | ![Library Queue](docs/screenshots/02-library-queue.jpg) |
 
 ---
 
@@ -28,7 +36,7 @@
 | **Левая панель — Настройки мода** | Настроение (`Всё`, `Бодрое`, `Весёлое`, `Спокойное`, `Грустное`), Характер (`Обычный`, `Любимое`, `Популярное`, `Незнакомое`), Язык (`Любой`, `Русский`, `Иностранный`), подключение OAuth-токена в 2 клика и встроенный туториал |
 | **Правая панель — Плеер** | Текущий трек, 9-полосный эквалайзер, прогресс-бар с таймером, кнопки `ПАУЗА`, `СЛЕДУЮЩИЙ >>`, `ЛАЙК`, `ОБНОВИТЬ` и тумблер **«Радио в бою и на заданиях»** |
 | **Вкладка `LIBRARY` — Очередь** | Показывает следующие треки «Моей волны», уже ждущие в очереди; клик по любому треку сразу его включает |
-| **Режим «Радио в бою» (`F9`)** | Снимает все блокировки Радиопорта (квесты, бой, полиция, диалоги, сцены, клубы, безопасные зоны, звонки, меню, плавание) и временно отключает фоновую музыку игры |
+| **Режим «Радио в бою» (`F7`)** | Снимает все блокировки Радиопорта (квесты, бой, полиция, диалоги, сцены, клубы, безопасные зоны, звонки, меню, плавание) и временно отключает фоновую музыку игры |
 | **Нативный поток (C++20)** | Предзагрузка следующего трека в фоне, вырезка ID3-тегов без щелчков, авто-fallback при проблемах с прокси, скраббинг токена из логов (`[REDACTED]`) |
 
 ---
@@ -72,8 +80,8 @@
 | Клавиша | Действие |
 |---|---|
 | **`F6`** | Поставить / снять **Лайк** текущему треку |
+| **`F7`** | **Радио в бою и на заданиях** — вкл/выкл (работает в любой момент, не конфликтует с `F9` QuickLoad) |
 | **`F8`** | **Следующий трек** (скип) |
-| **`F9`** | **Радио в бою и на заданиях** — вкл/выкл (работает в любой момент) |
 
 ---
 
@@ -109,7 +117,7 @@ powershell -ExecutionPolicy Bypass -File tools/package_release.ps1 -Version "1.0
 1. Install dependencies: `RED4ext 1.31+`, `redscript`, `Codeware 1.21+`, `ArchiveXL`, `TweakXL`, `AudioXL 0.11+`, `RadioXL 0.11+`.
 2. Download `CyberYandex-v1.0.0.zip` from [Releases](https://github.com/eclipseeede/cyberyandex/releases/latest) and run `Install_CyberYandex.bat` (or install with Vortex/MO2 and enable `allowHttpConnections = true` + `allowedHost = 127.0.0.1` in `AudioXL.ini`).
 3. In-game, select **`104.9 Моя волна`**, click **`ОТКРЫТЬ В БРАУЗЕРЕ`** in the left panel, sign in to Yandex (Plus required), copy the redirect URL, and click **`ВСТАВИТЬ ИЗ БУФЕРА`**.
-4. Hotkeys: `F6` Like • `F8` Skip • `F9` Uninterrupted Combat & Quest Radio Mode.
+4. Hotkeys: `F6` Like • `F7` Uninterrupted Combat & Quest Radio Mode • `F8` Skip.
 
 ---
 

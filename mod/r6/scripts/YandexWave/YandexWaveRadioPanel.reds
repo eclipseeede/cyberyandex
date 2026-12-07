@@ -567,7 +567,7 @@ public class YandexWaveRadioPanel extends IScriptable {
     modeDesc.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
     modeDesc.Reparent(layout);
 
-    let footer: ref<inkText> = this.MakeText(n"ywFooter", "Хоткеи:  F6 Лайк  |  F8 Следующий трек  |  F9 Радио в бою", 24, n"Regular", new HDRColor(0.55, 0.64, 0.74, 0.85));
+    let footer: ref<inkText> = this.MakeText(n"ywFooter", "Хоткеи:  F6 Лайк  |  F7 Радио в бою  |  F8 Следующий трек", 24, n"Regular", new HDRColor(0.55, 0.64, 0.74, 0.85));
     footer.SetSize(new Vector2(contentW, 34.0));
     footer.SetFitToContent(false);
     footer.SetMargin(new inkMargin(0.0, 34.0, 0.0, 0.0));
