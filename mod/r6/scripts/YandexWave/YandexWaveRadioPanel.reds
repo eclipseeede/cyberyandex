@@ -60,33 +60,17 @@ public class YandexWaveBorder extends IScriptable {
   }
 
   public func SetThickness(thickness: Float) -> Void {
-    if IsDefined(this.m_top) {
-      this.m_top.SetSize(new Vector2(this.m_width, thickness));
-    }
-    if IsDefined(this.m_bottom) {
-      this.m_bottom.SetSize(new Vector2(this.m_width, thickness));
-    }
-    if IsDefined(this.m_left) {
-      this.m_left.SetSize(new Vector2(thickness, this.m_height));
-    }
-    if IsDefined(this.m_right) {
-      this.m_right.SetSize(new Vector2(thickness, this.m_height));
-    }
+    if IsDefined(this.m_top) { this.m_top.SetSize(new Vector2(this.m_width, thickness)); }
+    if IsDefined(this.m_bottom) { this.m_bottom.SetSize(new Vector2(this.m_width, thickness)); }
+    if IsDefined(this.m_left) { this.m_left.SetSize(new Vector2(thickness, this.m_height)); }
+    if IsDefined(this.m_right) { this.m_right.SetSize(new Vector2(thickness, this.m_height)); }
   }
 
   public func SetColor(color: HDRColor) -> Void {
-    if IsDefined(this.m_top) {
-      this.m_top.SetTintColor(color);
-    }
-    if IsDefined(this.m_bottom) {
-      this.m_bottom.SetTintColor(color);
-    }
-    if IsDefined(this.m_left) {
-      this.m_left.SetTintColor(color);
-    }
-    if IsDefined(this.m_right) {
-      this.m_right.SetTintColor(color);
-    }
+    if IsDefined(this.m_top) { this.m_top.SetTintColor(color); }
+    if IsDefined(this.m_bottom) { this.m_bottom.SetTintColor(color); }
+    if IsDefined(this.m_left) { this.m_left.SetTintColor(color); }
+    if IsDefined(this.m_right) { this.m_right.SetTintColor(color); }
   }
 
   private func MakeEdge(parent: ref<inkCanvas>, name: CName, anchor: inkEAnchor, ax: Float, ay: Float) -> ref<inkRectangle> {
@@ -112,21 +96,15 @@ public class YandexWavePanelButton extends IScriptable {
 public class YandexWaveRadioPanel extends IScriptable {
   private let m_owner: wref<VehicleRadioPopupGameController>;
   private let m_root: wref<inkCanvas>;
-  private let m_outerBorder: ref<YandexWaveBorder>;
-  private let m_focusBadge: wref<inkText>;
   private let m_statusText: wref<inkText>;
   private let m_trackTitle: wref<inkText>;
   private let m_trackArtist: wref<inkText>;
   private let m_infoText: wref<inkText>;
-  private let m_hintText: wref<inkText>;
   private let m_buttons: array<ref<YandexWavePanelButton>>;
   private let m_clicks: array<ref<YandexWavePanelClick>>;
 
   private let m_visible: Bool;
-  private let m_focused: Bool;
   private let m_closed: Bool;
-  private let m_focusRow: Int32;
-  private let m_focusCol: Int32;
   private let m_hoverRow: Int32;
   private let m_hoverCol: Int32;
 
@@ -137,9 +115,6 @@ public class YandexWaveRadioPanel extends IScriptable {
   private let m_hasPollDelay: Bool;
   private let m_proceedAt: Float;
   private let m_proceedHeld: Bool;
-  private let m_swallowCancelRelease: Bool;
-  private let m_swallowLeftVolume: Bool;
-  private let m_swallowLeftVolumeAt: Float;
 
   public func Build(owner: ref<VehicleRadioPopupGameController>) -> Void {
     this.m_owner = owner;
@@ -158,12 +133,26 @@ public class YandexWaveRadioPanel extends IScriptable {
       return;
     }
 
+    // Full radio-window scale in Cyberpunk's 3840x2160 virtual UI space.
+    let panelW: Float = 1080.0;
+    let panelH: Float = 1060.0;
+    let contentW: Float = 1000.0; // 1080 - 40*2 padding
+
+    let offsetX: Float = 970.0;
+    let wrapper: wref<inkWidget> = host.GetWidget(n"wrapper");
+    if IsDefined(wrapper) {
+      let wSize: Vector2 = wrapper.GetSize();
+      if wSize.X > 100.0 && wSize.X < 1800.0 {
+        offsetX = (wSize.X * 0.5) + (panelW * 0.5) + 32.0;
+      }
+    }
+
     let root: ref<inkCanvas> = new inkCanvas();
     root.SetName(n"yandexWavePanel");
     root.SetAnchor(inkEAnchor.Centered);
     root.SetAnchorPoint(new Vector2(0.5, 0.5));
-    root.SetTranslation(new Vector2(600.0, 0.0));
-    root.SetSize(new Vector2(520.0, 620.0));
+    root.SetTranslation(new Vector2(offsetX, 0.0));
+    root.SetSize(new Vector2(panelW, panelH));
     root.SetVisible(false);
     root.Reparent(host, -1);
     this.m_root = root;
@@ -171,136 +160,136 @@ public class YandexWaveRadioPanel extends IScriptable {
     let bg: ref<inkRectangle> = new inkRectangle();
     bg.SetName(n"ywBg");
     bg.SetAnchor(inkEAnchor.Fill);
-    bg.SetTintColor(new HDRColor(0.05, 0.06, 0.09, 0.92));
+    bg.SetTintColor(new HDRColor(0.045, 0.055, 0.08, 0.94));
     bg.Reparent(root);
 
     let topAccent: ref<inkRectangle> = new inkRectangle();
     topAccent.SetName(n"ywTopAccent");
     topAccent.SetAnchor(inkEAnchor.TopFillHorizontaly);
-    topAccent.SetSize(new Vector2(520.0, 4.0));
-    topAccent.SetTintColor(new HDRColor(0.95, 0.24, 0.29, 0.95));
+    topAccent.SetSize(new Vector2(panelW, 6.0));
+    topAccent.SetTintColor(new HDRColor(0.95, 0.24, 0.29, 0.98));
     topAccent.Reparent(root);
 
     let outerBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
-    outerBorder.Build(root, 520.0, 620.0, 2.0, new HDRColor(0.37, 0.96, 1.0, 0.45));
-    this.m_outerBorder = outerBorder;
+    outerBorder.Build(root, panelW, panelH, 2.5, new HDRColor(0.37, 0.96, 1.0, 0.55));
 
     let layout: ref<inkVerticalPanel> = new inkVerticalPanel();
     layout.SetName(n"ywLayout");
     layout.SetAnchor(inkEAnchor.Fill);
-    layout.SetMargin(new inkMargin(20.0, 16.0, 20.0, 14.0));
+    layout.SetMargin(new inkMargin(40.0, 32.0, 40.0, 28.0));
     layout.Reparent(root);
 
     // Header row
     let header: ref<inkCanvas> = new inkCanvas();
     header.SetName(n"ywHeader");
-    header.SetSize(new Vector2(480.0, 34.0));
+    header.SetSize(new Vector2(contentW, 56.0));
     header.Reparent(layout);
 
-    let title: ref<inkText> = this.MakeText(n"ywTitle", "МОЯ ВОЛНА", 26, n"Semi-Bold", new HDRColor(0.95, 0.24, 0.29, 1.0));
+    let title: ref<inkText> = this.MakeText(n"ywTitle", "МОЯ ВОЛНА", 44, n"Semi-Bold", new HDRColor(0.95, 0.24, 0.29, 1.0));
     title.SetAnchor(inkEAnchor.CenterLeft);
     title.SetAnchorPoint(new Vector2(0.0, 0.5));
     title.SetHorizontalAlignment(textHorizontalAlignment.Left);
     title.SetVerticalAlignment(textVerticalAlignment.Center);
-    title.SetSize(new Vector2(210.0, 34.0));
+    title.SetSize(new Vector2(540.0, 56.0));
     title.Reparent(header);
 
-    let focusBadge: ref<inkText> = this.MakeText(n"ywFocusBadge", "", 15, n"Medium", new HDRColor(0.95, 0.24, 0.29, 0.95));
-    focusBadge.SetAnchor(inkEAnchor.Centered);
-    focusBadge.SetAnchorPoint(new Vector2(0.5, 0.5));
-    focusBadge.SetHorizontalAlignment(textHorizontalAlignment.Center);
-    focusBadge.SetVerticalAlignment(textVerticalAlignment.Center);
-    focusBadge.SetSize(new Vector2(120.0, 30.0));
-    focusBadge.Reparent(header);
-    this.m_focusBadge = focusBadge;
-
-    let statusText: ref<inkText> = this.MakeText(n"ywStatus", "ЗАГРУЗКА...", 17, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.85));
+    let statusText: ref<inkText> = this.MakeText(n"ywStatus", "ЗАГРУЗКА...", 28, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.92));
     statusText.SetAnchor(inkEAnchor.CenterRight);
     statusText.SetAnchorPoint(new Vector2(1.0, 0.5));
     statusText.SetHorizontalAlignment(textHorizontalAlignment.Right);
     statusText.SetVerticalAlignment(textVerticalAlignment.Center);
     statusText.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
-    statusText.SetSize(new Vector2(180.0, 34.0));
+    statusText.SetSize(new Vector2(420.0, 56.0));
     statusText.Reparent(header);
     this.m_statusText = statusText;
 
-    this.AddDivider(layout, 6.0, 10.0, new HDRColor(0.37, 0.96, 1.0, 0.35));
+    this.AddDivider(layout, 14.0, 22.0, new HDRColor(0.37, 0.96, 1.0, 0.42), contentW);
 
-    // Now Playing block
-    let nowCap: ref<inkText> = this.MakeText(n"ywNowCap", "СЕЙЧАС ИГРАЕТ", 15, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.72));
-    nowCap.SetSize(new Vector2(480.0, 20.0));
+    // Now Playing card
+    let nowCard: ref<inkCanvas> = new inkCanvas();
+    nowCard.SetName(n"ywNowCard");
+    nowCard.SetSize(new Vector2(contentW, 230.0));
+    nowCard.Reparent(layout);
+
+    let nowBg: ref<inkRectangle> = new inkRectangle();
+    nowBg.SetName(n"ywNowBg");
+    nowBg.SetAnchor(inkEAnchor.Fill);
+    nowBg.SetTintColor(new HDRColor(0.075, 0.095, 0.135, 0.88));
+    nowBg.Reparent(nowCard);
+
+    let nowBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
+    nowBorder.Build(nowCard, contentW, 230.0, 2.0, new HDRColor(0.37, 0.96, 1.0, 0.30));
+
+    let nowInner: ref<inkVerticalPanel> = new inkVerticalPanel();
+    nowInner.SetName(n"ywNowInner");
+    nowInner.SetAnchor(inkEAnchor.Fill);
+    nowInner.SetMargin(new inkMargin(28.0, 20.0, 28.0, 18.0));
+    nowInner.Reparent(nowCard);
+
+    let nowCap: ref<inkText> = this.MakeText(n"ywNowCap", "СЕЙЧАС ИГРАЕТ", 22, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.82));
+    nowCap.SetSize(new Vector2(contentW - 56.0, 28.0));
     nowCap.SetHorizontalAlignment(textHorizontalAlignment.Left);
-    nowCap.Reparent(layout);
+    nowCap.Reparent(nowInner);
 
-    let trackTitle: ref<inkText> = this.MakeText(n"ywTrackTitle", "Моя волна", 24, n"Semi-Bold", new HDRColor(0.95, 0.97, 1.0, 1.0));
-    trackTitle.SetSize(new Vector2(480.0, 52.0));
-    trackTitle.SetMargin(new inkMargin(0.0, 2.0, 0.0, 0.0));
+    let trackTitle: ref<inkText> = this.MakeText(n"ywTrackTitle", "Моя волна", 42, n"Semi-Bold", new HDRColor(0.96, 0.98, 1.0, 1.0));
+    trackTitle.SetSize(new Vector2(contentW - 56.0, 96.0));
+    trackTitle.SetMargin(new inkMargin(0.0, 8.0, 0.0, 0.0));
     trackTitle.SetHorizontalAlignment(textHorizontalAlignment.Left);
     trackTitle.SetVerticalAlignment(textVerticalAlignment.Top);
-    trackTitle.SetWrapping(true, 480.0, textWrappingPolicy.Default);
+    trackTitle.SetWrapping(true, contentW - 56.0, textWrappingPolicy.Default);
     trackTitle.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
-    trackTitle.Reparent(layout);
+    trackTitle.Reparent(nowInner);
     this.m_trackTitle = trackTitle;
 
-    let trackArtist: ref<inkText> = this.MakeText(n"ywTrackArtist", "", 19, n"Regular", new HDRColor(0.74, 0.80, 0.88, 1.0));
-    trackArtist.SetSize(new Vector2(480.0, 28.0));
-    trackArtist.SetMargin(new inkMargin(0.0, 2.0, 0.0, 0.0));
+    let trackArtist: ref<inkText> = this.MakeText(n"ywTrackArtist", "", 32, n"Regular", new HDRColor(0.75, 0.82, 0.90, 1.0));
+    trackArtist.SetSize(new Vector2(contentW - 56.0, 42.0));
+    trackArtist.SetMargin(new inkMargin(0.0, 6.0, 0.0, 0.0));
     trackArtist.SetHorizontalAlignment(textHorizontalAlignment.Left);
     trackArtist.SetVerticalAlignment(textVerticalAlignment.Center);
     trackArtist.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
-    trackArtist.Reparent(layout);
+    trackArtist.Reparent(nowInner);
     this.m_trackArtist = trackArtist;
 
-    let infoText: ref<inkText> = this.MakeText(n"ywInfo", "", 16, n"Regular", new HDRColor(0.58, 0.68, 0.78, 0.9));
-    infoText.SetSize(new Vector2(480.0, 24.0));
-    infoText.SetMargin(new inkMargin(0.0, 2.0, 0.0, 0.0));
+    let infoText: ref<inkText> = this.MakeText(n"ywInfo", "", 24, n"Regular", new HDRColor(0.62, 0.72, 0.82, 0.95));
+    infoText.SetSize(new Vector2(contentW, 34.0));
+    infoText.SetMargin(new inkMargin(0.0, 14.0, 0.0, 0.0));
     infoText.SetHorizontalAlignment(textHorizontalAlignment.Left);
     infoText.SetVerticalAlignment(textVerticalAlignment.Center);
     infoText.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
     infoText.Reparent(layout);
     this.m_infoText = infoText;
 
-    this.AddDivider(layout, 8.0, 12.0, new HDRColor(1.0, 1.0, 1.0, 0.14));
+    // Row 0: Primary playback actions (1000 = 324 + 14 + 324 + 14 + 324)
+    let row0: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow0", 16.0);
+    this.AddButton(row0, 0, 0, "♥  Лайк", "like", 324.0, 80.0, 32, 0.0);
+    this.AddButton(row0, 0, 1, "✕  Дизлайк", "dislike", 324.0, 80.0, 32, 14.0);
+    this.AddButton(row0, 0, 2, "⏭  Скип", "skip", 324.0, 80.0, 32, 14.0);
 
-    // Row 0: Actions
-    let row0: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow0", 0.0);
-    this.AddButton(row0, 0, 0, "♥ Лайк", "like", 154.0, 46.0, 19, 0.0);
-    this.AddButton(row0, 0, 1, "✕ Дизлайк", "dislike", 154.0, 46.0, 19, 8.0);
-    this.AddButton(row0, 0, 2, "⏭ Скип", "skip", 156.0, 46.0, 19, 8.0);
+    this.AddDivider(layout, 24.0, 20.0, new HDRColor(1.0, 1.0, 1.0, 0.14), contentW);
 
-    // Row 1: Настроение
-    this.AddSectionLabel(layout, "НАСТРОЕНИЕ", 14.0);
-    let row1: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow1", 4.0);
-    this.AddButton(row1, 1, 0, "Всё", "all", 62.0, 42.0, 18, 0.0);
-    this.AddButton(row1, 1, 1, "Бодрое", "active", 92.0, 42.0, 18, 6.0);
-    this.AddButton(row1, 1, 2, "Весёлое", "fun", 98.0, 42.0, 18, 6.0);
-    this.AddButton(row1, 1, 3, "Спокойное", "calm", 108.0, 42.0, 18, 6.0);
-    this.AddButton(row1, 1, 4, "Грустное", "sad", 96.0, 42.0, 18, 6.0);
+    // Row 1: Настроение (1000 = 140 + 12 + 190 + 12 + 204 + 12 + 224 + 12 + 194)
+    this.AddSectionLabel(layout, "НАСТРОЕНИЕ", 4.0, contentW);
+    let row1: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow1", 10.0);
+    this.AddButton(row1, 1, 0, "Всё", "all", 140.0, 70.0, 28, 0.0);
+    this.AddButton(row1, 1, 1, "Бодрое", "active", 190.0, 70.0, 28, 12.0);
+    this.AddButton(row1, 1, 2, "Весёлое", "fun", 204.0, 70.0, 28, 12.0);
+    this.AddButton(row1, 1, 3, "Спокойное", "calm", 224.0, 70.0, 28, 12.0);
+    this.AddButton(row1, 1, 4, "Грустное", "sad", 194.0, 70.0, 28, 12.0);
 
-    // Row 2: Характер
-    this.AddSectionLabel(layout, "ХАРАКТЕР", 12.0);
-    let row2: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow2", 4.0);
-    this.AddButton(row2, 2, 0, "Обычный", "default", 106.0, 42.0, 18, 0.0);
-    this.AddButton(row2, 2, 1, "Любимое", "favorite", 108.0, 42.0, 18, 8.0);
-    this.AddButton(row2, 2, 2, "Популярное", "popular", 122.0, 42.0, 18, 8.0);
-    this.AddButton(row2, 2, 3, "Незнакомое", "discover", 120.0, 42.0, 18, 8.0);
+    // Row 2: Характер (1000 = 236 + 14 + 240 + 14 + 250 + 14 + 232)
+    this.AddSectionLabel(layout, "ХАРАКТЕР", 22.0, contentW);
+    let row2: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow2", 10.0);
+    this.AddButton(row2, 2, 0, "Обычный", "default", 236.0, 70.0, 28, 0.0);
+    this.AddButton(row2, 2, 1, "Любимое", "favorite", 240.0, 70.0, 28, 14.0);
+    this.AddButton(row2, 2, 2, "Популярное", "popular", 250.0, 70.0, 28, 14.0);
+    this.AddButton(row2, 2, 3, "Незнакомое", "discover", 232.0, 70.0, 28, 14.0);
 
-    // Row 3: Язык
-    this.AddSectionLabel(layout, "ЯЗЫК", 12.0);
-    let row3: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow3", 4.0);
-    this.AddButton(row3, 3, 0, "Любой", "any", 130.0, 42.0, 18, 0.0);
-    this.AddButton(row3, 3, 1, "Русский", "russian", 145.0, 42.0, 18, 10.0);
-    this.AddButton(row3, 3, 2, "Иностранный", "not-russian", 185.0, 42.0, 18, 10.0);
-
-    this.AddDivider(layout, 14.0, 8.0, new HDRColor(1.0, 1.0, 1.0, 0.14));
-
-    let hintText: ref<inkText> = this.MakeText(n"ywHint", "[→ / Tab] Настроить волну", 17, n"Medium", new HDRColor(0.68, 0.76, 0.85, 0.9));
-    hintText.SetSize(new Vector2(480.0, 30.0));
-    hintText.SetHorizontalAlignment(textHorizontalAlignment.Left);
-    hintText.SetVerticalAlignment(textVerticalAlignment.Center);
-    hintText.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
-    hintText.Reparent(layout);
-    this.m_hintText = hintText;
+    // Row 3: Язык (1000 = 320 + 16 + 322 + 16 + 326)
+    this.AddSectionLabel(layout, "ЯЗЫК", 22.0, contentW);
+    let row3: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow3", 10.0);
+    this.AddButton(row3, 3, 0, "Любой", "any", 320.0, 70.0, 28, 0.0);
+    this.AddButton(row3, 3, 1, "Русский", "russian", 322.0, 70.0, 28, 16.0);
+    this.AddButton(row3, 3, 2, "Иностранный", "not-russian", 326.0, 70.0, 28, 16.0);
 
     this.Refresh(true);
     this.UpdateVisuals();
@@ -310,10 +299,6 @@ public class YandexWaveRadioPanel extends IScriptable {
     return this.m_visible && IsDefined(this.m_root) && this.m_root.IsVisible();
   }
 
-  public func IsFocused() -> Bool {
-    return this.m_focused;
-  }
-
   public func SetPanelVisible(show: Bool) -> Void {
     if this.m_closed {
       show = false;
@@ -321,9 +306,6 @@ public class YandexWaveRadioPanel extends IScriptable {
     if Equals(show, this.m_visible) {
       if show && !this.m_hasPollDelay {
         this.StartPolling();
-      }
-      if !show {
-        this.ExitPanelFocus();
       }
       return;
     }
@@ -341,37 +323,6 @@ public class YandexWaveRadioPanel extends IScriptable {
       this.m_hoverRow = -1;
       this.m_hoverCol = -1;
       this.StopPolling();
-      this.ExitPanelFocus();
-    }
-  }
-
-  public func EnterPanelFocus() -> Void {
-    if this.m_closed || !this.m_visible {
-      return;
-    }
-    this.m_focused = true;
-    this.m_swallowCancelRelease = false;
-    this.m_swallowLeftVolume = false;
-    this.m_focusRow = Clamp(this.m_focusRow, 0, 3);
-    this.m_focusCol = Clamp(this.m_focusCol, 0, this.RowLength(this.m_focusRow) - 1);
-
-    let ts: ref<TimeSystem> = GameInstance.GetTimeSystem(this.SafeGameInstance());
-    if IsDefined(ts) {
-      ts.SetTimeDilation(n"YandexWaveMenu", 0.15);
-    }
-
-    this.PlayNavSound();
-    this.UpdateVisuals();
-  }
-
-  public func ExitPanelFocus() -> Void {
-    this.m_focused = false;
-    let ts: ref<TimeSystem> = GameInstance.GetTimeSystem(this.SafeGameInstance());
-    if IsDefined(ts) {
-      ts.UnsetTimeDilation(n"YandexWaveMenu");
-    }
-    if !this.m_closed {
-      this.UpdateVisuals();
     }
   }
 
@@ -379,13 +330,10 @@ public class YandexWaveRadioPanel extends IScriptable {
     this.m_closed = true;
     this.m_visible = false;
     this.m_proceedHeld = false;
-    this.m_swallowCancelRelease = false;
-    this.m_swallowLeftVolume = false;
     this.StopPolling();
     if IsDefined(this.m_root) {
       this.m_root.SetVisible(false);
     }
-    this.ExitPanelFocus();
   }
 
   public func OnPollTick(generation: Int32) -> Void {
@@ -399,7 +347,6 @@ public class YandexWaveRadioPanel extends IScriptable {
       return;
     }
     if !this.m_visible {
-      this.ExitPanelFocus();
       return;
     }
 
@@ -415,12 +362,7 @@ public class YandexWaveRadioPanel extends IScriptable {
     if (this.m_proceedHeld && elapsed < 2.0) || elapsed < 0.25 {
       return;
     }
-    if !this.m_focused {
-      this.EnterPanelFocus();
-    }
-    this.m_focusRow = Clamp(row, 0, 3);
-    this.m_focusCol = Clamp(col, 0, this.RowLength(this.m_focusRow) - 1);
-    this.ActivateCell(this.m_focusRow, this.m_focusCol);
+    this.ActivateCell(row, col);
   }
 
   public func OnButtonHover(row: Int32, col: Int32, over: Bool) -> Void {
@@ -437,170 +379,16 @@ public class YandexWaveRadioPanel extends IScriptable {
     this.UpdateVisuals();
   }
 
-  public func HandleAction(action: ListenerAction) -> Bool {
-    let name: CName = ListenerAction.GetName(action);
-    let type: gameinputActionType = ListenerAction.GetType(action);
-    let press: Bool = Equals(type, gameinputActionType.BUTTON_PRESSED);
-    let step: Bool = press || Equals(type, gameinputActionType.REPEAT);
-
-    // Never leave slow-mo active on a non-Radioport tab or hidden panel.
-    if !IsDefined(this.m_owner) || this.m_owner.RadioXLTabShown() != 0 || !this.m_visible {
-      if this.m_focused {
-        this.ExitPanelFocus();
-      }
-      return false;
-    }
-
-    // Swallow only the trailing release/repeat of the Esc/B press that exited panel focus.
-    if Equals(name, n"cancel") {
-      if press {
-        this.m_swallowCancelRelease = false;
-        if this.m_focused {
-          this.ExitPanelFocus();
-          this.PlayNavSound();
-          this.m_swallowCancelRelease = true;
-          return true;
-        }
-        return false;
-      }
-      if this.m_focused || this.m_swallowCancelRelease {
-        if Equals(type, gameinputActionType.BUTTON_RELEASED) {
-          this.m_swallowCancelRelease = false;
-        }
-        return true;
-      }
-      return false;
-    }
-
-    // Never hijack RadioXL tab switching (`prior_menu` / `next_menu`) when unfocused;
-    // when focused, exit focus cleanly and let RadioXL handle the tab switch.
-    if Equals(name, n"prior_menu") || Equals(name, n"next_menu") {
-      if this.m_focused {
-        this.ExitPanelFocus();
-      }
-      return false;
-    }
-
-    // Tab / X toggles between list mode and panel focus mode while Yandex Wave is highlighted.
-    if Equals(name, n"popup_goto") {
-      if press {
-        if this.m_focused {
-          this.ExitPanelFocus();
-          this.PlayNavSound();
-        } else {
-          this.EnterPanelFocus();
-        }
-      }
-      return true;
-    }
-
-    // `proceed` (Enter/F/Pad A) shares bindings with `click`; track it in both List and Focus
-    // modes so a resting mouse cursor over a panel button cannot fire an unintended click.
-    if Equals(name, n"proceed") {
+  public func TrackProceed(action: ListenerAction) -> Void {
+    if Equals(ListenerAction.GetName(action), n"proceed") {
+      let type: gameinputActionType = ListenerAction.GetType(action);
       this.m_proceedAt = this.Now();
-      if press {
+      if Equals(type, gameinputActionType.BUTTON_PRESSED) {
         this.m_proceedHeld = true;
-        if this.m_focused {
-          this.ActivateCell(this.m_focusRow, this.m_focusCol);
-        }
       } else if Equals(type, gameinputActionType.BUTTON_RELEASED) {
         this.m_proceedHeld = false;
       }
-      return this.m_focused;
     }
-
-    if !this.m_focused {
-      if Equals(name, n"popup_moveRight") {
-        if press {
-          this.EnterPanelFocus();
-        }
-        return true;
-      }
-      // On keyboard/gamepad, Right Arrow and D-Pad Right fire both `popup_moveRight` and `radio_volume_up`.
-      if Equals(name, n"radio_volume_up") {
-        let keys: array<Int32> = ListenerAction.GetKey(action);
-        if ArrayContains(keys, EnumInt(EInputKey.IK_Pad_DigitRight))
-          || ArrayContains(keys, EnumInt(EInputKey.IK_Right)) {
-          return true;
-        }
-      }
-      // Exiting focus via `popup_moveLeft` (`IK_Left` / `IK_Pad_DigitLeft`) at col 0 must swallow the
-      // paired `radio_volume_down` press/repeat/release while keeping `IK_A` active in List mode.
-      if Equals(name, n"radio_volume_down") && this.m_swallowLeftVolume {
-        let keys: array<Int32> = ListenerAction.GetKey(action);
-        if ArrayContains(keys, EnumInt(EInputKey.IK_A)) {
-          return false;
-        }
-        if press && this.Now() - this.m_swallowLeftVolumeAt >= 0.15 {
-          this.m_swallowLeftVolume = false;
-          return false;
-        }
-        if Equals(type, gameinputActionType.BUTTON_RELEASED) {
-          this.m_swallowLeftVolume = false;
-        }
-        return true;
-      }
-      return false;
-    }
-
-    // Focused grid navigation & activation
-    switch name {
-      case n"popup_moveUp":
-        if step {
-          this.MoveVertical(-1);
-        }
-        return true;
-      case n"popup_moveDown":
-        if step {
-          this.MoveVertical(1);
-        }
-        return true;
-      case n"popup_moveLeft":
-        if this.m_focusCol > 0 {
-          if step {
-            this.MoveHorizontal(-1);
-          }
-        } else if press {
-          this.ExitPanelFocus();
-          this.m_swallowLeftVolume = true;
-          this.m_swallowLeftVolumeAt = this.Now();
-          this.PlayNavSound();
-        }
-        return true;
-      case n"popup_moveRight":
-        if step {
-          this.MoveHorizontal(1);
-        }
-        return true;
-      case n"radio_volume_down":
-      case n"radio_volume_up":
-      case n"mouse_wheel":
-        return true;
-    }
-
-    return false;
-  }
-
-  private func MoveVertical(delta: Int32) -> Void {
-    let nextRow: Int32 = Clamp(this.m_focusRow + delta, 0, 3);
-    if nextRow == this.m_focusRow {
-      return;
-    }
-    this.m_focusRow = nextRow;
-    this.m_focusCol = Clamp(this.m_focusCol, 0, this.RowLength(this.m_focusRow) - 1);
-    this.PlayNavSound();
-    this.UpdateVisuals();
-  }
-
-  private func MoveHorizontal(delta: Int32) -> Void {
-    let maxCol: Int32 = this.RowLength(this.m_focusRow) - 1;
-    let nextCol: Int32 = Clamp(this.m_focusCol + delta, 0, maxCol);
-    if nextCol == this.m_focusCol {
-      return;
-    }
-    this.m_focusCol = nextCol;
-    this.PlayNavSound();
-    this.UpdateVisuals();
   }
 
   private func ActivateCell(row: Int32, col: Int32) -> Void {
@@ -621,27 +409,26 @@ public class YandexWaveRadioPanel extends IScriptable {
       } else if col == 2 {
         YandexWaveBridge.Skip();
       }
-    } else if row == 1 {
-      let diversity: String = this.NonEmpty(YandexWaveBridge.GetDiversity(), "default");
-      let language: String = this.NonEmpty(YandexWaveBridge.GetLanguage(), "any");
-      YandexWaveBridge.SetWaveSettings(btn.value, diversity, language);
-    } else if row == 2 {
-      let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
-      let language: String = this.NonEmpty(YandexWaveBridge.GetLanguage(), "any");
-      YandexWaveBridge.SetWaveSettings(mood, btn.value, language);
-    } else if row == 3 {
+    } else {
       let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
       let diversity: String = this.NonEmpty(YandexWaveBridge.GetDiversity(), "default");
-      YandexWaveBridge.SetWaveSettings(mood, diversity, btn.value);
+      let language: String = this.NonEmpty(YandexWaveBridge.GetLanguage(), "any");
+
+      if row == 1 {
+        mood = btn.value;
+      } else if row == 2 {
+        diversity = btn.value;
+      } else if row == 3 {
+        language = btn.value;
+      }
+      YandexWaveBridge.SetWaveSettings(mood, diversity, language);
     }
 
     this.Refresh(true);
+    this.UpdateVisuals();
   }
 
   public func Refresh(force: Bool) -> Void {
-    if this.m_closed {
-      return;
-    }
     let rev: Uint64 = YandexWaveBridge.GetStateRevision();
     if !force && this.m_hasRevision && rev == this.m_lastRevision {
       return;
@@ -649,10 +436,10 @@ public class YandexWaveRadioPanel extends IScriptable {
     this.m_hasRevision = true;
     this.m_lastRevision = rev;
 
-    let title: String = YandexWaveBridge.GetTrackTitle();
-    let artist: String = YandexWaveBridge.GetTrackArtist();
     let status: Int32 = YandexWaveBridge.GetStatusCode();
     let errMsg: String = YandexWaveBridge.GetErrorMessage();
+    let title: String = YandexWaveBridge.GetTrackTitle();
+    let artist: String = YandexWaveBridge.GetTrackArtist();
     let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
     let diversity: String = this.NonEmpty(YandexWaveBridge.GetDiversity(), "default");
     let language: String = this.NonEmpty(YandexWaveBridge.GetLanguage(), "any");
@@ -662,36 +449,36 @@ public class YandexWaveRadioPanel extends IScriptable {
       this.m_statusText.SetTintColor(this.StatusColor(status));
     }
 
+    let hasTrack: Bool = StrLen(title) > 0 || StrLen(artist) > 0;
     if IsDefined(this.m_trackTitle) {
-      if StrLen(title) > 0 {
-        this.m_trackTitle.SetText(title);
+      if hasTrack {
+        this.m_trackTitle.SetText(this.NonEmpty(title, "Моя волна"));
       } else {
-        this.m_trackTitle.SetText(status == 0 ? "Моя волна" : YandexWaveLabels.StatusLabel(status));
+        this.m_trackTitle.SetText(YandexWaveLabels.StatusLabel(status));
       }
     }
 
     if IsDefined(this.m_trackArtist) {
-      if StrLen(artist) > 0 {
-        this.m_trackArtist.SetText(artist);
-      } else if StrLen(title) > 0 {
-        this.m_trackArtist.SetText("Моя волна");
+      if hasTrack {
+        this.m_trackArtist.SetText(this.NonEmpty(artist, "Яндекс Музыка"));
       } else {
-        this.m_trackArtist.SetText("");
+        this.m_trackArtist.SetText(StrLen(errMsg) > 0 ? errMsg : "Яндекс Музыка");
       }
     }
 
     if IsDefined(this.m_infoText) {
-      let isError: Bool = status == 2 || status == 3 || status == 4;
-      if isError {
-        let detail: String = StrLen(errMsg) > 0 ? errMsg : YandexWaveLabels.StatusLabel(status);
-        this.m_infoText.SetText(detail);
-        this.m_infoText.SetTintColor(new HDRColor(0.95, 0.34, 0.34, 1.0));
+      if (status == 2 || status == 3 || status == 4) && StrLen(errMsg) > 0 {
+        this.m_infoText.SetText(errMsg);
+        this.m_infoText.SetTintColor(new HDRColor(0.95, 0.36, 0.36, 0.95));
       } else {
-        let summary: String = YandexWaveLabels.MoodLabel(mood)
-          + "  •  " + YandexWaveLabels.DiversityLabel(diversity)
-          + "  •  " + YandexWaveLabels.LanguageLabel(language);
-        this.m_infoText.SetText(summary);
-        this.m_infoText.SetTintColor(new HDRColor(0.58, 0.68, 0.78, 0.92));
+        this.m_infoText.SetText(
+          YandexWaveLabels.MoodLabel(mood)
+          + "  •  "
+          + YandexWaveLabels.DiversityLabel(diversity)
+          + "  •  "
+          + YandexWaveLabels.LanguageLabel(language)
+        );
+        this.m_infoText.SetTintColor(new HDRColor(0.62, 0.72, 0.82, 0.95));
       }
     }
 
@@ -699,26 +486,6 @@ public class YandexWaveRadioPanel extends IScriptable {
   }
 
   private func UpdateVisuals() -> Void {
-    if IsDefined(this.m_outerBorder) {
-      this.m_outerBorder.SetColor(this.m_focused
-        ? new HDRColor(0.95, 0.24, 0.29, 0.95)
-        : new HDRColor(0.37, 0.96, 1.0, 0.42));
-      this.m_outerBorder.SetThickness(this.m_focused ? 3.0 : 2.0);
-    }
-
-    if IsDefined(this.m_focusBadge) {
-      this.m_focusBadge.SetText(this.m_focused ? "ФОКУС" : "");
-    }
-
-    if IsDefined(this.m_hintText) {
-      this.m_hintText.SetText(this.m_focused
-        ? "[←/→/↑/↓] Выбор   [Enter/F] Нажать   [Esc/Tab] К списку"
-        : "[→ / Tab] Настроить волну   •   Клик по кнопкам");
-      this.m_hintText.SetTintColor(this.m_focused
-        ? new HDRColor(0.95, 0.42, 0.46, 0.95)
-        : new HDRColor(0.68, 0.76, 0.85, 0.90));
-    }
-
     let liked: Bool = YandexWaveBridge.IsLiked();
     let disliked: Bool = YandexWaveBridge.IsDisliked();
     let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
@@ -726,122 +493,110 @@ public class YandexWaveRadioPanel extends IScriptable {
     let language: String = this.NonEmpty(YandexWaveBridge.GetLanguage(), "any");
 
     for btn in this.m_buttons {
-      let isCursor: Bool = this.m_focused && btn.row == this.m_focusRow && btn.col == this.m_focusCol;
-      let isHover: Bool = btn.row == this.m_hoverRow && btn.col == this.m_hoverCol;
-      let isSelected: Bool = false;
-      let isLikeBtn: Bool = btn.row == 0 && btn.col == 0 && liked;
-      let isDislikeBtn: Bool = btn.row == 0 && btn.col == 1 && disliked;
-
-      if btn.row == 1 {
-        isSelected = Equals(btn.value, mood);
+      let active: Bool = false;
+      if btn.row == 0 {
+        if btn.col == 0 { active = liked; }
+        else if btn.col == 1 { active = disliked; }
+      } else if btn.row == 1 {
+        active = Equals(btn.value, mood);
       } else if btn.row == 2 {
-        isSelected = Equals(btn.value, diversity);
+        active = Equals(btn.value, diversity);
       } else if btn.row == 3 {
-        isSelected = Equals(btn.value, language);
+        active = Equals(btn.value, language);
       }
 
-      let fillColor: HDRColor = new HDRColor(0.09, 0.11, 0.16, 0.90);
-      let borderColor: HDRColor = new HDRColor(0.24, 0.30, 0.40, 0.75);
-      let textColor: HDRColor = new HDRColor(0.84, 0.88, 0.94, 0.95);
-      let thickness: Float = 1.5;
-
-      if isSelected {
-        fillColor = new HDRColor(0.08, 0.24, 0.29, 0.92);
-        borderColor = new HDRColor(0.37, 0.96, 1.0, 0.85);
-        textColor = new HDRColor(0.37, 0.96, 1.0, 1.0);
-        thickness = 2.0;
-      }
-
-      if isLikeBtn {
-        fillColor = new HDRColor(0.24, 0.19, 0.05, 0.92);
-        borderColor = new HDRColor(1.0, 0.85, 0.25, 1.0);
-        textColor = new HDRColor(1.0, 0.85, 0.25, 1.0);
-        thickness = 2.0;
-      } else if isDislikeBtn {
-        fillColor = new HDRColor(0.25, 0.07, 0.09, 0.92);
-        borderColor = new HDRColor(0.95, 0.24, 0.29, 0.95);
-        textColor = new HDRColor(0.95, 0.36, 0.40, 1.0);
-        thickness = 2.0;
-      }
-
-      if isHover {
-        fillColor = new HDRColor(
-          MinF(fillColor.Red + 0.06, 1.0),
-          MinF(fillColor.Green + 0.07, 1.0),
-          MinF(fillColor.Blue + 0.09, 1.0),
-          0.96
-        );
-        if !isSelected && !isLikeBtn && !isDislikeBtn {
-          borderColor = new HDRColor(0.60, 0.75, 0.88, 0.90);
-        }
-      }
-
-      if isCursor {
-        borderColor = new HDRColor(0.95, 0.24, 0.29, 0.98);
-        thickness = 3.0;
-        if !isSelected && !isLikeBtn && !isDislikeBtn {
-          fillColor = new HDRColor(0.18, 0.10, 0.14, 0.95);
-          textColor = new HDRColor(1.0, 0.95, 0.95, 1.0);
-        }
-      }
+      let hovered: Bool = this.m_hoverRow == btn.row && this.m_hoverCol == btn.col;
 
       if IsDefined(btn.bg) {
-        btn.bg.SetTintColor(fillColor);
+        if active && btn.row == 0 && btn.col == 0 {
+          btn.bg.SetTintColor(new HDRColor(0.32, 0.24, 0.08, 0.94));
+        } else if active && btn.row == 0 && btn.col == 1 {
+          btn.bg.SetTintColor(new HDRColor(0.36, 0.10, 0.12, 0.94));
+        } else if active {
+          btn.bg.SetTintColor(new HDRColor(0.10, 0.30, 0.36, 0.94));
+        } else if hovered {
+          btn.bg.SetTintColor(new HDRColor(0.18, 0.23, 0.32, 0.94));
+        } else {
+          btn.bg.SetTintColor(new HDRColor(0.09, 0.11, 0.16, 0.88));
+        }
       }
+
       if IsDefined(btn.border) {
-        btn.border.SetColor(borderColor);
-        btn.border.SetThickness(thickness);
+        if hovered {
+          btn.border.SetColor(new HDRColor(0.95, 0.97, 1.0, 0.95));
+          btn.border.SetThickness(2.5);
+        } else if active && btn.row == 0 && btn.col == 0 {
+          btn.border.SetColor(new HDRColor(1.0, 0.85, 0.25, 0.95));
+          btn.border.SetThickness(2.5);
+        } else if active && btn.row == 0 && btn.col == 1 {
+          btn.border.SetColor(new HDRColor(0.95, 0.28, 0.32, 0.95));
+          btn.border.SetThickness(2.5);
+        } else if active {
+          btn.border.SetColor(new HDRColor(0.37, 0.96, 1.0, 0.95));
+          btn.border.SetThickness(2.5);
+        } else {
+          btn.border.SetColor(new HDRColor(0.24, 0.32, 0.44, 0.72));
+          btn.border.SetThickness(1.5);
+        }
       }
+
       if IsDefined(btn.label) {
-        btn.label.SetTintColor(textColor);
+        if active && btn.row == 0 && btn.col == 0 {
+          btn.label.SetTintColor(new HDRColor(1.0, 0.88, 0.32, 1.0));
+        } else if active && btn.row == 0 && btn.col == 1 {
+          btn.label.SetTintColor(new HDRColor(1.0, 0.48, 0.50, 1.0));
+        } else if active {
+          btn.label.SetTintColor(new HDRColor(0.42, 0.98, 1.0, 1.0));
+        } else if hovered {
+          btn.label.SetTintColor(new HDRColor(1.0, 1.0, 1.0, 1.0));
+        } else {
+          btn.label.SetTintColor(new HDRColor(0.84, 0.89, 0.95, 0.95));
+        }
       }
     }
   }
 
-  private func MakeText(name: CName, content: String, size: Int32, style: CName, color: HDRColor) -> ref<inkText> {
-    let t: ref<inkText> = new inkText();
-    t.SetName(name);
-    t.SetFitToContent(false);
-    t.SetFontFamily("base\\gameplay\\gui\\fonts\\raj\\raj.inkfontfamily");
-    t.SetFontStyle(style);
-    t.SetFontSize(size);
-    t.SetTintColor(color);
-    t.SetText(content);
-    return t;
+  private func MakeText(name: CName, text: String, fontSize: Int32, style: CName, color: HDRColor) -> ref<inkText> {
+    let w: ref<inkText> = new inkText();
+    w.SetName(name);
+    w.SetText(text);
+    w.SetFontFamily("base\\gameplay\\gui\\fonts\\raj\\raj.inkfontfamily", style);
+    w.SetFontSize(fontSize);
+    w.SetTintColor(color);
+    return w;
+  }
+
+  private func AddDivider(parent: ref<inkVerticalPanel>, top: Float, bottom: Float, color: HDRColor, width: Float) -> Void {
+    let line: ref<inkRectangle> = new inkRectangle();
+    line.SetSize(new Vector2(width, 2.0));
+    line.SetMargin(new inkMargin(0.0, top, 0.0, bottom));
+    line.SetTintColor(color);
+    line.Reparent(parent);
+  }
+
+  private func AddSectionLabel(parent: ref<inkVerticalPanel>, text: String, topMargin: Float, width: Float) -> Void {
+    let lbl: ref<inkText> = this.MakeText(n"ywSec", text, 24, n"Semi-Bold", new HDRColor(0.45, 0.85, 0.95, 0.85));
+    lbl.SetSize(new Vector2(width, 30.0));
+    lbl.SetMargin(new inkMargin(0.0, topMargin, 0.0, 0.0));
+    lbl.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    lbl.Reparent(parent);
   }
 
   private func MakeRow(parent: ref<inkVerticalPanel>, name: CName, topMargin: Float) -> ref<inkHorizontalPanel> {
     let row: ref<inkHorizontalPanel> = new inkHorizontalPanel();
     row.SetName(name);
-    row.SetFitToContent(true);
     row.SetMargin(new inkMargin(0.0, topMargin, 0.0, 0.0));
     row.Reparent(parent);
     return row;
-  }
-
-  private func AddSectionLabel(parent: ref<inkVerticalPanel>, text: String, topMargin: Float) -> Void {
-    let label: ref<inkText> = this.MakeText(n"ywSection", text, 16, n"Semi-Bold", new HDRColor(0.37, 0.96, 1.0, 0.78));
-    label.SetSize(new Vector2(480.0, 22.0));
-    label.SetMargin(new inkMargin(0.0, topMargin, 0.0, 0.0));
-    label.SetHorizontalAlignment(textHorizontalAlignment.Left);
-    label.SetVerticalAlignment(textVerticalAlignment.Center);
-    label.Reparent(parent);
-  }
-
-  private func AddDivider(parent: ref<inkVerticalPanel>, topMargin: Float, bottomMargin: Float, color: HDRColor) -> Void {
-    let line: ref<inkRectangle> = new inkRectangle();
-    line.SetName(n"ywDivider");
-    line.SetSize(new Vector2(480.0, 2.0));
-    line.SetMargin(new inkMargin(0.0, topMargin, 0.0, bottomMargin));
-    line.SetTintColor(color);
-    line.Reparent(parent);
   }
 
   private func AddButton(parent: ref<inkHorizontalPanel>, row: Int32, col: Int32, text: String, value: String, width: Float, height: Float, fontSize: Int32, leftMargin: Float) -> Void {
     let box: ref<inkCanvas> = new inkCanvas();
     box.SetName(StringToName(s"ywBtn_\(row)_\(col)"));
     box.SetSize(new Vector2(width, height));
-    box.SetMargin(new inkMargin(leftMargin, 0.0, 0.0, 0.0));
+    if leftMargin > 0.0 {
+      box.SetMargin(new inkMargin(leftMargin, 0.0, 0.0, 0.0));
+    }
     box.SetInteractive(true);
     box.Reparent(parent);
 
@@ -851,11 +606,11 @@ public class YandexWaveRadioPanel extends IScriptable {
     bg.Reparent(box);
 
     let border: ref<YandexWaveBorder> = new YandexWaveBorder();
-    border.Build(box, width, height, 1.5, new HDRColor(0.24, 0.30, 0.40, 0.75));
+    border.Build(box, width, height, 1.5, new HDRColor(0.24, 0.32, 0.44, 0.72));
 
-    let label: ref<inkText> = this.MakeText(n"label", text, fontSize, n"Medium", new HDRColor(0.90, 0.94, 0.98, 1.0));
+    let label: ref<inkText> = this.MakeText(n"label", text, fontSize, n"Medium", new HDRColor(0.84, 0.89, 0.95, 0.95));
     label.SetAnchor(inkEAnchor.Fill);
-    label.SetMargin(new inkMargin(6.0, 0.0, 6.0, 0.0));
+    label.SetMargin(new inkMargin(10.0, 0.0, 10.0, 0.0));
     label.SetHorizontalAlignment(textHorizontalAlignment.Center);
     label.SetVerticalAlignment(textVerticalAlignment.Center);
     label.SetContentHAlign(inkEHorizontalAlign.Center);
@@ -891,16 +646,6 @@ public class YandexWaveRadioPanel extends IScriptable {
       }
     }
     return null;
-  }
-
-  private func RowLength(row: Int32) -> Int32 {
-    switch row {
-      case 0: return 3;
-      case 1: return 5;
-      case 2: return 4;
-      case 3: return 3;
-    }
-    return 1;
   }
 
   private func ShortStatusLabel(code: Int32) -> String {
@@ -975,12 +720,6 @@ public class YandexWaveRadioPanel extends IScriptable {
   private func Now() -> Float {
     return EngineTime.ToFloat(GameInstance.GetEngineTime(this.SafeGameInstance()));
   }
-
-  private func PlayNavSound() -> Void {
-    if IsDefined(this.m_owner) {
-      this.m_owner.PlaySound(n"Holocall", n"Navigation");
-    }
-  }
 }
 
 // --- Station list row identification & popup controller hooks -----------------------------------
@@ -1024,13 +763,6 @@ protected cb func OnPlayerAttach(playerPuppet: ref<GameObject>) -> Bool {
   panel.Build(this);
   this.m_yandexWavePanel = panel;
 
-  let player: ref<GameObject> = this.GetPlayerControlledObject();
-  if IsDefined(player) {
-    player.RegisterInputListener(this, n"popup_moveLeft");
-    player.RegisterInputListener(this, n"popup_moveRight");
-    player.RegisterInputListener(this, n"popup_goto");
-  }
-
   let selected: wref<inkVirtualCompoundItemController> = IsDefined(this.m_listController)
     ? this.m_listController.GetSelectedItem()
     : null;
@@ -1046,9 +778,6 @@ protected func Select(previous: ref<inkVirtualCompoundItemController>, next: ref
   if IsDefined(next) {
     let row: wref<RadioStationListItemController> = next as RadioStationListItemController;
     this.m_yandexWaveSelected = IsDefined(row) && row.IsYandexWaveStation();
-    if !this.m_yandexWaveSelected && IsDefined(this.m_yandexWavePanel) {
-      this.m_yandexWavePanel.ExitPanelFocus();
-    }
     this.UpdateYandexWaveVisibility();
   }
 }
@@ -1056,9 +785,6 @@ protected func Select(previous: ref<inkVirtualCompoundItemController>, next: ref
 @wrapMethod(VehicleRadioPopupGameController)
 public func RadioXLShowTab(next: Int32, dir: Int32) -> Void {
   wrappedMethod(next, dir);
-  if next != 0 && IsDefined(this.m_yandexWavePanel) {
-    this.m_yandexWavePanel.ExitPanelFocus();
-  }
   this.UpdateYandexWaveVisibility();
 }
 
@@ -1066,13 +792,11 @@ public func RadioXLShowTab(next: Int32, dir: Int32) -> Void {
 protected cb func OnAction(action: ListenerAction, consumer: ListenerActionConsumer) -> Bool {
   if IsDefined(this.m_yandexWavePanel) {
     if this.RadioXLTabShown() != 0 {
-      if this.m_yandexWavePanel.IsShown() || this.m_yandexWavePanel.IsFocused() {
+      if this.m_yandexWavePanel.IsShown() {
         this.m_yandexWavePanel.SetPanelVisible(false);
       }
-      return wrappedMethod(action, consumer);
-    }
-    if this.m_yandexWavePanel.HandleAction(action) {
-      return true;
+    } else if this.m_yandexWavePanel.IsShown() {
+      this.m_yandexWavePanel.TrackProceed(action);
     }
   }
   return wrappedMethod(action, consumer);
@@ -1084,12 +808,4 @@ protected func OnClose() -> Void {
     this.m_yandexWavePanel.Shutdown();
   }
   wrappedMethod();
-}
-
-@addMethod(VehicleRadioPopupGameController)
-protected cb func OnUninitialize() -> Bool {
-  if IsDefined(this.m_yandexWavePanel) {
-    this.m_yandexWavePanel.Shutdown();
-  }
-  return true;
 }
