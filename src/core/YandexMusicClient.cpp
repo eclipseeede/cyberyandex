@@ -851,7 +851,9 @@ YandexMusicClient::YandexMusicClient(
 std::vector<std::pair<std::string, std::string>> YandexMusicClient::BuildApiHeaders() const {
     return {
         {"Authorization", "OAuth " + oauthToken_},
-        {"X-Yandex-Music-Device", std::string(kDeviceHeader)},
+        // API Яндекса отвергает заголовок X-Yandex-Music-Device (HTTP 400
+        // invalid-device-header) для /rotor/station/user:onyourwave/*, поэтому
+        // он намеренно не отправляется.
         {"X-Yandex-Music-Client", std::string(kClientHeader)},
         {"Accept", std::string(kAcceptJsonHeader)},
     };
