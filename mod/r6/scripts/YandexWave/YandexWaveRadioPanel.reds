@@ -1137,12 +1137,16 @@ private let m_yandexWavePanel: ref<YandexWaveRadioPanel>;
 @addField(VehicleRadioPopupGameController)
 private let m_yandexWaveSelected: Bool;
 
+@addField(VehicleRadioPopupGameController)
+private let m_yandexWavePinned: Bool;
+
 @addMethod(VehicleRadioPopupGameController)
 private func UpdateYandexWaveVisibility() -> Void {
   if !IsDefined(this.m_yandexWavePanel) {
     return;
   }
-  let show: Bool = this.m_yandexWaveSelected && this.RadioXLTabShown() == 0;
+  let show: Bool = (this.m_yandexWavePinned || this.m_yandexWaveSelected || YandexWaveBridge.IsStationActive())
+    && this.RadioXLTabShown() == 0;
   this.m_yandexWavePanel.SetPanelVisible(show);
 }
 
@@ -1158,6 +1162,7 @@ protected cb func OnPlayerAttach(playerPuppet: ref<GameObject>) -> Bool {
     : null;
   let row: wref<RadioStationListItemController> = selected as RadioStationListItemController;
   this.m_yandexWaveSelected = IsDefined(row) && row.IsYandexWaveStation();
+  this.m_yandexWavePinned = this.m_yandexWaveSelected || YandexWaveBridge.IsStationActive();
   this.UpdateYandexWaveVisibility();
   return result;
 }
@@ -1169,6 +1174,7 @@ protected func OnClose() -> Void {
     this.m_yandexWavePanel = null;
   }
   this.m_yandexWaveSelected = false;
+  this.m_yandexWavePinned = false;
   wrappedMethod();
 }
 
@@ -1177,6 +1183,9 @@ protected func Select(previous: ref<inkVirtualCompoundItemController>, next: ref
   wrappedMethod(previous, next);
   let row: wref<RadioStationListItemController> = next as RadioStationListItemController;
   this.m_yandexWaveSelected = IsDefined(row) && row.IsYandexWaveStation();
+  if this.m_yandexWaveSelected || YandexWaveBridge.IsStationActive() {
+    this.m_yandexWavePinned = true;
+  }
   this.UpdateYandexWaveVisibility();
 }
 
