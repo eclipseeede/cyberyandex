@@ -353,7 +353,7 @@ void WaveController::WaitWithBackoff() {
     inBackoffWait_ = true;
     retryWakeRequested_ = false;
     cv_.wait_for(queueLock, delay, [&]() {
-        return stopRequested_ || retryWakeRequested_;
+        return stopRequested_ || retryWakeRequested_ || !commands_.empty();
     });
     inBackoffWait_ = false;
     retryWakeRequested_ = false;
@@ -536,13 +536,19 @@ void WaveController::HandleSkip(const Command& cmd) {
         }
 
         hasCurrentTrack_ = false;
-        if (AdvanceToNextTrack()) {
+        const bool advanced = AdvanceToNextTrack();
+        {
+            std::lock_guard<std::mutex> queueLock(queueMutex_);
+            skipPending_ = false;
+        }
+        if (advanced) {
             needsRecovery_ = false;
             RefillQueueIfNeeded();
             PrefetchNextTrack();
         } else if (!ShouldCancel() && !authFailed_) {
             needsRecovery_ = true;
         }
+        return;
     }
 
     std::lock_guard<std::mutex> queueLock(queueMutex_);
@@ -588,13 +594,19 @@ void WaveController::HandleDislike(const Command& cmd) {
         }
 
         hasCurrentTrack_ = false;
-        if (AdvanceToNextTrack()) {
+        const bool advanced = AdvanceToNextTrack();
+        {
+            std::lock_guard<std::mutex> queueLock(queueMutex_);
+            dislikePending_ = false;
+        }
+        if (advanced) {
             needsRecovery_ = false;
             RefillQueueIfNeeded();
             PrefetchNextTrack();
         } else if (!ShouldCancel() && !authFailed_) {
             needsRecovery_ = true;
         }
+        return;
     }
 
     std::lock_guard<std::mutex> queueLock(queueMutex_);

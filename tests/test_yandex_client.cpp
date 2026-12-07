@@ -167,8 +167,7 @@ TEST_CASE("AuthHeaders_AreAttachedToApiCalls_ButNotCdnDownloads", "[YandexClient
         REQUIRE(backend->requests.size() == 4);
         for (const auto& req : backend->requests) {
             REQUIRE(FindHeaderValue(req, "Authorization") == "OAuth " + token);
-            REQUIRE(FindHeaderValue(req, "X-Yandex-Music-Device") ==
-                    "Os=Windows; OsVersion=10.0; Manufacturer=Unknown; Model=Unknown; ClientName=YaMusicDesktop; ClientVersion=5.0.0");
+            REQUIRE(FindHeaderValue(req, "X-Yandex-Music-Device").empty());
             REQUIRE(FindHeaderValue(req, "X-Yandex-Music-Client") == "YandexMusicAndroid/24023621");
             REQUIRE(FindHeaderValue(req, "Accept") == "application/json;charset=utf-8");
         }
