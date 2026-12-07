@@ -246,13 +246,12 @@ public class YandexWaveRadioPanel extends IScriptable {
 
     this.AddDivider(layout, 10.0, 12.0, new HDRColor(0.37, 0.96, 1.0, 0.45), contentW);
 
-    // Row 8: Playback Source + Bitrate (1072 = 244 + 14 + 274 + 14 + 334 + 14 + 178)
+    // Row 8: Playback Source + Bitrate (1072 = 368 + 14 + 368 + 14 + 308)
     this.AddSectionLabel(layout, "ИСТОЧНИК И КАЧЕСТВО", 2.0, contentW);
     let row8: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow8", 8.0);
-    this.AddButton(row8, 8, 0, "МОЯ ВОЛНА", "src_wave", 244.0, 68.0, 26, 0.0);
-    this.AddButton(row8, 8, 1, "МНЕ НРАВИТСЯ", "src_likes", 274.0, 68.0, 26, 14.0);
-    this.AddButton(row8, 8, 2, "ПЛЕЙЛИСТ >", "src_playlist", 334.0, 68.0, 24, 14.0);
-    this.AddButton(row8, 8, 3, "192 KBPS", "bitrate", 178.0, 68.0, 25, 14.0);
+    this.AddButton(row8, 8, 0, "МОЯ ВОЛНА", "src_wave", 368.0, 68.0, 26, 0.0);
+    this.AddButton(row8, 8, 1, "МНЕ НРАВИТСЯ", "src_likes", 368.0, 68.0, 26, 14.0);
+    this.AddButton(row8, 8, 3, "192 KBPS", "bitrate", 308.0, 68.0, 26, 14.0);
 
     // Row 1: Настроение (1072 = 152 + 14 + 204 + 14 + 216 + 14 + 236 + 14 + 208)
     this.AddSectionLabel(layout, "НАСТРОЕНИЕ ВОЛНЫ", 14.0, contentW);
@@ -546,13 +545,13 @@ public class YandexWaveRadioPanel extends IScriptable {
     durationText.Reparent(progBox);
     this.m_durationText = durationText;
 
-    // Row 0: Standard Transport Controls + Prev + Like (1072 = 152 + 14 + 236 + 14 + 236 + 14 + 206 + 14 + 186)
+    // Row 0: Standard Transport Controls — identical << and >> buttons (1072 = 188 + 14 + 240 + 14 + 188 + 14 + 210 + 14 + 190)
     let row0: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow0", 22.0);
-    this.AddButton(row0, 0, 0, "<<", "prev", 152.0, 124.0, 34, 0.0);
-    this.AddButton(row0, 0, 1, "ПАУЗА ||", "pause", 236.0, 124.0, 28, 14.0);
-    this.AddButton(row0, 0, 2, "СЛЕДУЮЩИЙ >>", "skip", 236.0, 124.0, 26, 14.0);
-    this.AddButton(row0, 0, 3, "ЛАЙК", "like", 206.0, 124.0, 28, 14.0);
-    this.AddButton(row0, 0, 4, "ОБНОВИТЬ", "reconnect_player", 186.0, 124.0, 25, 14.0);
+    this.AddButton(row0, 0, 0, "<<", "prev", 188.0, 124.0, 36, 0.0);
+    this.AddButton(row0, 0, 1, "ПАУЗА ||", "pause", 240.0, 124.0, 28, 14.0);
+    this.AddButton(row0, 0, 2, ">>", "skip", 188.0, 124.0, 36, 14.0);
+    this.AddButton(row0, 0, 3, "ЛАЙК", "like", 210.0, 124.0, 28, 14.0);
+    this.AddButton(row0, 0, 4, "ОБНОВИТЬ", "reconnect_player", 190.0, 124.0, 25, 14.0);
 
     this.AddDivider(layout, 30.0, 24.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
 
@@ -960,16 +959,6 @@ public class YandexWaveRadioPanel extends IScriptable {
         YandexWaveBridge.SetSourceWave();
       } else if col == 1 {
         YandexWaveBridge.SetSourceLikes();
-      } else if col == 2 {
-        let pCount: Int32 = YandexWaveBridge.GetPlaylistCount();
-        if pCount > 0 {
-          if Equals(YandexWaveBridge.GetSourceType(), "playlist") {
-            this.m_playlistCursor = (this.m_playlistCursor + 1) % pCount;
-          } else {
-            this.m_playlistCursor = this.m_playlistCursor % pCount;
-          }
-          YandexWaveBridge.SelectPlaylist(this.m_playlistCursor);
-        }
       } else if col == 3 {
         YandexWaveBridge.ToggleBitrate();
       }
@@ -1254,19 +1243,6 @@ public class YandexWaveRadioPanel extends IScriptable {
           active = Equals(srcType, "wave");
         } else if btn.col == 1 {
           active = Equals(srcType, "likes");
-        } else if btn.col == 2 {
-          active = Equals(srcType, "playlist");
-          if IsDefined(btn.label) {
-            if pCount > 0 {
-              if active {
-                btn.label.SetText(YandexWaveBridge.GetActiveSourceLabel());
-              } else {
-                btn.label.SetText(s"ПЛЕЙЛИСТЫ (\(pCount)) >");
-              }
-            } else {
-              btn.label.SetText("НЕТ ПЛЕЙЛИСТОВ");
-            }
-          }
         } else if btn.col == 3 {
           active = br >= 320;
           if IsDefined(btn.label) { btn.label.SetText(s"\(br) KBPS"); }

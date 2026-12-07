@@ -153,6 +153,9 @@ ConfigLoadResult LoadConfigFromFile(const std::filesystem::path& path) {
                 config.sourceType = val;
             }
         }
+        if (const auto it = json.find("playlist_owner_uid"); it != json.end() && it->is_string()) {
+            config.playlistOwnerUid = TrimAsciiWhitespace(it->get_ref<const std::string&>());
+        }
         if (const auto it = json.find("playlist_kind"); it != json.end() && it->is_string()) {
             config.playlistKind = TrimAsciiWhitespace(it->get_ref<const std::string&>());
         }
@@ -365,6 +368,7 @@ bool SaveUserPreferencesToFile(
         root["language"] = config.defaultWaveSettings.language;
         root["combat_radio_mode"] = config.combatRadioMode;
         root["source_type"] = config.sourceType;
+        root["playlist_owner_uid"] = config.playlistOwnerUid;
         root["playlist_kind"] = config.playlistKind;
         root["playlist_title"] = config.playlistTitle;
 

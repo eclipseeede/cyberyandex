@@ -54,6 +54,7 @@ WaveController::WaveController(
     activeSourceType_ = (config_.sourceType == "likes" || config_.sourceType == "playlist")
                             ? config_.sourceType
                             : "wave";
+    activePlaylistOwnerUid_ = config_.playlistOwnerUid;
     activePlaylistKind_ = config_.playlistKind;
     activePlaylistTitle_ = config_.playlistTitle;
     snapshot_.sourceType = activeSourceType_;
@@ -381,7 +382,8 @@ void WaveController::RequestSetWaveSettings(const WaveSettings& settings) {
 void WaveController::RequestSetSource(
     std::string sourceType,
     std::string playlistKind,
-    std::string playlistTitle) {
+    std::string playlistTitle,
+    std::string playlistOwnerUid) {
     if (ShouldCancel()) {
         return;
     }
@@ -394,6 +396,7 @@ void WaveController::RequestSetSource(
             return;
         }
         config_.sourceType = sourceType;
+        config_.playlistOwnerUid = playlistOwnerUid;
         config_.playlistKind = playlistKind;
         config_.playlistTitle = playlistTitle;
         snapshot_.sourceType = sourceType;
@@ -406,6 +409,7 @@ void WaveController::RequestSetSource(
     Command cmd;
     cmd.type = CommandType::SetSource;
     cmd.sourceType = std::move(sourceType);
+    cmd.playlistOwnerUid = std::move(playlistOwnerUid);
     cmd.playlistKind = std::move(playlistKind);
     cmd.playlistTitle = std::move(playlistTitle);
     {
@@ -425,6 +429,7 @@ void WaveController::RequestSelectPlaylistByIndex(int32_t index) {
     if (index < 0) {
         return;
     }
+    std::string ownerUid;
     std::string kind;
     std::string title;
     {
@@ -433,10 +438,11 @@ void WaveController::RequestSelectPlaylistByIndex(int32_t index) {
         if (idx >= snapshot_.playlists.size()) {
             return;
         }
+        ownerUid = snapshot_.playlists[idx].ownerUid;
         kind = snapshot_.playlists[idx].kind;
         title = snapshot_.playlists[idx].title;
     }
-    RequestSetSource("playlist", std::move(kind), std::move(title));
+    RequestSetSource("playlist", std::move(kind), std::move(title), std::move(ownerUid));
 }
 
 void WaveController::ToggleBitrate() {
@@ -1141,6 +1147,7 @@ void WaveController::HandleSetWaveSettings(const Command& cmd) {
 
 void WaveController::HandleSetSource(const Command& cmd) {
     activeSourceType_ = cmd.sourceType;
+    activePlaylistOwnerUid_ = cmd.playlistOwnerUid;
     activePlaylistKind_ = cmd.playlistKind;
     activePlaylistTitle_ = cmd.playlistTitle;
     queue_.clear();
@@ -1448,7 +1455,9 @@ WaveController::DownloadOutcome WaveController::LoadActiveSourceIntoQueue(bool r
     }
 
     if (activeSourceType_ == "playlist" && !activePlaylistKind_.empty()) {
-        const auto res = client_->GetPlaylistTracks(uid_, activePlaylistKind_, cancelFlag_);
+        const std::string& targetUid =
+            activePlaylistOwnerUid_.empty() ? uid_ : activePlaylistOwnerUid_;
+        const auto res = client_->GetPlaylistTracks(targetUid, activePlaylistKind_, cancelFlag_);
         if (res.cancelled || ShouldCancel()) {
             return DownloadOutcome::Cancelled;
         }

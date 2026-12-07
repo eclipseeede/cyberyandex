@@ -45,7 +45,11 @@ public:
     void RequestToggleLike();
     void RequestDislike();
     void RequestSetWaveSettings(const WaveSettings& settings);
-    void RequestSetSource(std::string sourceType, std::string playlistKind = {}, std::string playlistTitle = {});
+    void RequestSetSource(
+        std::string sourceType,
+        std::string playlistKind = {},
+        std::string playlistTitle = {},
+        std::string playlistOwnerUid = {});
     void RequestSelectPlaylistByIndex(int32_t index);
     void ToggleBitrate();
     void SetStationActive(bool active);
@@ -82,6 +86,7 @@ private:
         uint64_t requestSeq{0};
         int32_t queueIndex{-1};
         std::string sourceType;
+        std::string playlistOwnerUid;
         std::string playlistKind;
         std::string playlistTitle;
     };
@@ -208,6 +213,7 @@ private:
     std::string lastDislikedTrackId_;
     WaveSettings confirmedSettings_;
     std::string activeSourceType_{"wave"};
+    std::string activePlaylistOwnerUid_;
     std::string activePlaylistKind_;
     std::string activePlaylistTitle_;
     bool playlistsFetched_{false};

@@ -1389,8 +1389,47 @@ ApiResult<std::vector<PlaylistSummary>> YandexMusicClient::GetUserPlaylists(
         }
 
         const std::string body(reinterpret_cast<const char*>(resp.body.data()), resp.body.size());
+        auto combined = ParseUserPlaylistsJson(body);
+        for (auto& p : combined) {
+            if (p.ownerUid.empty()) {
+                p.ownerUid = std::string(uid);
+            }
+        }
+
+        // Also fetch liked/saved playlists (curated & other users' playlists in Collection)
+        if (!cancel.load(std::memory_order_acquire)) {
+            HttpRequest likedReq;
+            likedReq.method = "GET";
+            likedReq.url = std::string(kApiBaseUrl) + "/users/" + EncodeUriComponent(uid) + "/likes/playlists";
+            likedReq.headers = BuildApiHeaders();
+            likedReq.timeoutMs = kDefaultTimeoutMs;
+
+            const HttpResponse likedResp = ExecuteBackendRequest(likedReq, cancel);
+            if (!likedResp.cancelled && !likedResp.networkError &&
+                likedResp.statusCode >= 200 && likedResp.statusCode < 300) {
+                const std::string likedBody(
+                    reinterpret_cast<const char*>(likedResp.body.data()),
+                    likedResp.body.size());
+                auto likedList = ParseLikedPlaylistsJson(likedBody);
+                for (auto& lp : likedList) {
+                    if (lp.ownerUid.empty()) {
+                        lp.ownerUid = std::string(uid);
+                    }
+                    const bool dup = std::any_of(
+                        combined.begin(),
+                        combined.end(),
+                        [&lp](const PlaylistSummary& existing) {
+                            return existing.ownerUid == lp.ownerUid && existing.kind == lp.kind;
+                        });
+                    if (!dup) {
+                        combined.push_back(std::move(lp));
+                    }
+                }
+            }
+        }
+
         ApiResult<std::vector<PlaylistSummary>> okRes;
-        okRes.value = ParseUserPlaylistsJson(body);
+        okRes.value = std::move(combined);
         okRes.httpStatus = resp.statusCode;
         return okRes;
     } catch (...) {

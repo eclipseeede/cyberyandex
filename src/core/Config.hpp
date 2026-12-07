@@ -17,6 +17,7 @@ struct Config {
     WaveSettings defaultWaveSettings{};
     bool combatRadioMode{false};
     std::string sourceType{"wave"};
+    std::string playlistOwnerUid;
     std::string playlistKind;
     std::string playlistTitle;
 };

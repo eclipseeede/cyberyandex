@@ -36,6 +36,7 @@ struct TrackInfo {
 };
 
 struct PlaylistSummary {
+    std::string ownerUid;
     std::string kind;
     std::string title;
     int32_t trackCount{0};

@@ -681,6 +681,63 @@ std::vector<PlaylistSummary> ParseUserPlaylistsJson(std::string_view json) {
                 continue;
             }
             PlaylistSummary p;
+            if (const auto ownerIt = item.find("owner"); ownerIt != item.end() && ownerIt->is_object()) {
+                if (const auto uidIt = ownerIt->find("uid"); uidIt != ownerIt->end()) {
+                    p.ownerUid = ExtractIdString(*uidIt);
+                }
+            }
+            if (p.ownerUid.empty()) {
+                if (const auto uidIt = item.find("uid"); uidIt != item.end()) {
+                    p.ownerUid = ExtractIdString(*uidIt);
+                }
+            }
+            p.kind = ExtractIdString(*kindIt);
+            p.title = titleIt->get_ref<const std::string&>();
+            if (const auto cntIt = item.find("trackCount"); cntIt != item.end()) {
+                p.trackCount = static_cast<int32_t>(ExtractUint32(*cntIt, 0));
+            }
+            if (!p.kind.empty() && !p.title.empty() && p.trackCount > 0) {
+                out.push_back(std::move(p));
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
+std::vector<PlaylistSummary> ParseLikedPlaylistsJson(std::string_view json) {
+    std::vector<PlaylistSummary> out;
+    try {
+        const auto root = nlohmann::json::parse(json, nullptr, false);
+        if (root.is_discarded() || !root.is_object()) {
+            return out;
+        }
+        const auto resIt = root.find("result");
+        if (resIt == root.end() || !resIt->is_array()) {
+            return out;
+        }
+        for (const auto& entry : *resIt) {
+            if (!entry.is_object()) {
+                continue;
+            }
+            const auto plIt = entry.find("playlist");
+            const nlohmann::json& item = (plIt != entry.end() && plIt->is_object()) ? *plIt : entry;
+            const auto kindIt = item.find("kind");
+            const auto titleIt = item.find("title");
+            if (kindIt == item.end() || titleIt == item.end() || !titleIt->is_string()) {
+                continue;
+            }
+            PlaylistSummary p;
+            if (const auto ownerIt = item.find("owner"); ownerIt != item.end() && ownerIt->is_object()) {
+                if (const auto uidIt = ownerIt->find("uid"); uidIt != ownerIt->end()) {
+                    p.ownerUid = ExtractIdString(*uidIt);
+                }
+            }
+            if (p.ownerUid.empty()) {
+                if (const auto uidIt = item.find("uid"); uidIt != item.end()) {
+                    p.ownerUid = ExtractIdString(*uidIt);
+                }
+            }
             p.kind = ExtractIdString(*kindIt);
             p.title = titleIt->get_ref<const std::string&>();
             if (const auto cntIt = item.find("trackCount"); cntIt != item.end()) {
