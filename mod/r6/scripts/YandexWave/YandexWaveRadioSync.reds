@@ -25,7 +25,7 @@ public class YandexWaveRadioSync extends ScriptableService {
   private let m_lastStatus: Int32;
   private let m_lastError: String;
   private let m_combatRadioMode: Bool;
-  private let m_savedMusicVolume: Float;
+  private let m_savedMusicVolume: Int32;
   private let m_appliedMixOverride: Bool;
 
   public final static func Get() -> ref<YandexWaveRadioSync> {
@@ -54,12 +54,17 @@ public class YandexWaveRadioSync extends ScriptableService {
 
   private cb func OnLoad() {
     this.m_lastStatus = -1;
-    this.m_savedMusicVolume = -1.0;
+    this.m_savedMusicVolume = -1;
     let cb = GameInstance.GetCallbackSystem();
     this.SetForever(cb.RegisterCallback(n"Session/Ready", this, n"OnSessionReady"));
+    this.SetForever(cb.RegisterCallback(n"Session/BeforeEnd", this, n"OnSessionBeforeEnd"));
     this.SetForever(cb.RegisterCallback(n"RadioXL/Ready", this, n"OnRadioXLReady", true));
     this.SetForever(cb.RegisterCallback(n"RadioXL/StationChanged", this, n"OnStationChanged"));
     this.SetForever(cb.RegisterCallback(n"RadioXL/RadioPower", this, n"OnRadioPower"));
+  }
+
+  private cb func OnSessionBeforeEnd(event: ref<GameSessionEvent>) {
+    this.DeactivateStation();
   }
 
   private cb func OnSessionReady(event: ref<GameSessionEvent>) {
@@ -125,7 +130,10 @@ public class YandexWaveRadioSync extends ScriptableService {
       return;
     }
     let key: EInputKey = event.GetKey();
-    if NotEquals(key, EInputKey.IK_F6) && NotEquals(key, EInputKey.IK_F7) && NotEquals(key, EInputKey.IK_F8) {
+    if NotEquals(key, EInputKey.IK_F6)
+      && NotEquals(key, EInputKey.IK_F7)
+      && NotEquals(key, EInputKey.IK_F8)
+      && NotEquals(key, EInputKey.IK_F9) {
       return;
     }
     if this.IsPreGame() {
@@ -163,6 +171,11 @@ public class YandexWaveRadioSync extends ScriptableService {
     if Equals(key, EInputKey.IK_F8) {
       YandexWaveBridge.Skip();
       YandexWaveHudToast.ShowAction(gi, StrLen(blockedMsg) > 0 ? blockedMsg : "Моя волна — ⏭ Следующий трек");
+      return;
+    }
+
+    if Equals(key, EInputKey.IK_F9) {
+      this.ToggleCombatRadioMode();
     }
   }
 
@@ -260,21 +273,22 @@ public class YandexWaveRadioSync extends ScriptableService {
   private func ApplyCombatRadioAudio(gi: GameInstance) -> Void {
     let wantCombatRadio: Bool = this.m_combatRadioMode && this.m_stationActive && !this.IsPreGame();
     if wantCombatRadio {
-      if !this.m_appliedMixOverride {
-        RadioXLAPI.SetMixMuted(RadioXLMix.CombatMusic, false);
-        RadioXLAPI.SetMixMuted(RadioXLMix.PoliceMusic, false);
-        this.m_appliedMixOverride = true;
-      }
+      RadioXLAPI.SetMixMuted(RadioXLMix.CombatMusic, false);
+      RadioXLAPI.SetMixMuted(RadioXLMix.PoliceMusic, false);
+      RadioXL_SetMixSwitch(0, false);
+      RadioXL_SetMixSwitch(1, false);
+      this.m_appliedMixOverride = true;
+
       let settings = GameInstance.GetSettingsSystem(gi);
       if IsDefined(settings) {
-        let musicVar = settings.GetVar(n"/audio/volume", n"MusicVolume") as ConfigVarFloat;
+        let musicVar = settings.GetVar(n"/audio/volume", n"MusicVolume") as ConfigVarInt;
         if IsDefined(musicVar) {
-          let cur: Float = musicVar.GetValue();
-          if this.m_savedMusicVolume < 0.0 {
+          let cur: Int32 = musicVar.GetValue();
+          if this.m_savedMusicVolume < 0 {
             this.m_savedMusicVolume = cur;
           }
-          if cur > 0.0 {
-            musicVar.SetValue(0.0);
+          if cur > 0 {
+            musicVar.SetValue(0);
             settings.ConfirmChanges();
           }
         }
@@ -283,18 +297,20 @@ public class YandexWaveRadioSync extends ScriptableService {
       if this.m_appliedMixOverride {
         RadioXLAPI.SetMixMuted(RadioXLMix.CombatMusic, true);
         RadioXLAPI.SetMixMuted(RadioXLMix.PoliceMusic, true);
+        RadioXL_SetMixSwitch(0, true);
+        RadioXL_SetMixSwitch(1, true);
         this.m_appliedMixOverride = false;
       }
-      if this.m_savedMusicVolume >= 0.0 {
+      if this.m_savedMusicVolume >= 0 {
         let settings = GameInstance.GetSettingsSystem(gi);
         if IsDefined(settings) {
-          let musicVar = settings.GetVar(n"/audio/volume", n"MusicVolume") as ConfigVarFloat;
+          let musicVar = settings.GetVar(n"/audio/volume", n"MusicVolume") as ConfigVarInt;
           if IsDefined(musicVar) {
             musicVar.SetValue(this.m_savedMusicVolume);
             settings.ConfirmChanges();
           }
         }
-        this.m_savedMusicVolume = -1.0;
+        this.m_savedMusicVolume = -1;
       }
     }
   }

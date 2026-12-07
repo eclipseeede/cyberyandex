@@ -33,10 +33,12 @@ PluginRuntime& GetPluginRuntime() {
 std::filesystem::path ResolvePluginDirectory(RED4ext::v1::PluginHandle handle) {
     HMODULE moduleHandle = handle;
     if (moduleHandle == nullptr) {
-        GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCWSTR>(&ResolvePluginDirectory),
-            &moduleHandle);
+        if (!GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(&ResolvePluginDirectory),
+                &moduleHandle)) {
+            moduleHandle = nullptr;
+        }
     }
     if (moduleHandle == nullptr) {
         return std::filesystem::current_path();

@@ -143,7 +143,7 @@ public class YandexWaveRadioPanel extends IScriptable {
     if IsDefined(wrapper) {
       let wSize: Vector2 = wrapper.GetSize();
       if wSize.X > 100.0 && wSize.X < 1800.0 {
-        offsetX = (wSize.X * 0.5) + (panelW * 0.5) + 32.0;
+        offsetX = ClampF((wSize.X * 0.5) + (panelW * 0.5) + 32.0, 860.0, 1080.0);
       }
     }
 
@@ -332,9 +332,15 @@ public class YandexWaveRadioPanel extends IScriptable {
     this.m_visible = false;
     this.m_proceedHeld = false;
     this.StopPolling();
+    for btn in this.m_buttons {
+      if IsDefined(btn.root) {
+        btn.root.SetInteractive(false);
+      }
+    }
     if IsDefined(this.m_root) {
       this.m_root.SetVisible(false);
     }
+    this.m_owner = null;
   }
 
   public func OnPollTick(generation: Int32) -> Void {

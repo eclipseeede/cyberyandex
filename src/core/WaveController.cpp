@@ -982,6 +982,8 @@ void WaveController::SetNetworkErrorState(std::string_view message) {
 }
 
 void WaveController::PublishLoadedTrack(const TrackInfo& track) {
+    lastSkippedTrackId_.clear();
+    lastDislikedTrackId_.clear();
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
         hasLoadedTrack_ = true;
