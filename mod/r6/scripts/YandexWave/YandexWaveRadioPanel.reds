@@ -515,11 +515,12 @@ public class YandexWaveRadioPanel extends IScriptable {
     durationText.Reparent(progBox);
     this.m_durationText = durationText;
 
-    // Row 0: Standard Transport Controls (NO Like, NO Dislike) (1072 = 346 + 16 + 376 + 16 + 318)
+    // Row 0: Standard Transport Controls + Like (NO Dislike) (1072 = 256 + 16 + 256 + 16 + 256 + 16 + 256)
     let row0: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow0", 22.0);
-    this.AddButton(row0, 0, 0, "ПАУЗА", "pause", 346.0, 124.0, 34, 0.0);
-    this.AddButton(row0, 0, 1, "СЛЕДУЮЩИЙ >>", "skip", 376.0, 124.0, 34, 16.0);
-    this.AddButton(row0, 0, 2, "ОБНОВИТЬ", "reconnect_player", 318.0, 124.0, 32, 16.0);
+    this.AddButton(row0, 0, 0, "ПАУЗА ||", "pause", 256.0, 124.0, 30, 0.0);
+    this.AddButton(row0, 0, 1, "СЛЕДУЮЩИЙ >>", "skip", 256.0, 124.0, 28, 16.0);
+    this.AddButton(row0, 0, 2, "ЛАЙК", "like", 256.0, 124.0, 30, 16.0);
+    this.AddButton(row0, 0, 3, "ОБНОВИТЬ", "reconnect_player", 256.0, 124.0, 28, 16.0);
 
     this.AddDivider(layout, 30.0, 24.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
 
@@ -544,7 +545,7 @@ public class YandexWaveRadioPanel extends IScriptable {
     modeDesc.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
     modeDesc.Reparent(layout);
 
-    let footer: ref<inkText> = this.MakeText(n"ywFooter", "Хоткеи:  F8 Следующий трек  |  F9 Радио в бою", 24, n"Regular", new HDRColor(0.55, 0.64, 0.74, 0.85));
+    let footer: ref<inkText> = this.MakeText(n"ywFooter", "Хоткеи:  F6 Лайк  |  F8 Следующий трек  |  F9 Радио в бою", 24, n"Regular", new HDRColor(0.55, 0.64, 0.74, 0.85));
     footer.SetSize(new Vector2(contentW, 34.0));
     footer.SetFitToContent(false);
     footer.SetMargin(new inkMargin(0.0, 34.0, 0.0, 0.0));
@@ -675,12 +676,14 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
 
     if row == 0 {
-      // Right panel: Standard Player transport
+      // Right panel: Standard Player transport + Like
       if col == 0 {
         YandexWaveBridge.ToggleUserPause();
       } else if col == 1 {
         YandexWaveBridge.Skip();
       } else if col == 2 {
+        YandexWaveBridge.ToggleLike();
+      } else if col == 3 {
         YandexWaveBridge.Reconnect();
       }
     } else if row == 4 {
@@ -867,6 +870,7 @@ public class YandexWaveRadioPanel extends IScriptable {
 
   private func UpdateVisuals() -> Void {
     let paused: Bool = YandexWaveBridge.IsUserPaused();
+    let liked: Bool = YandexWaveBridge.IsLiked();
     let sync = YandexWaveRadioSync.Get();
     let combatMode: Bool = IsDefined(sync) && sync.IsCombatRadioMode();
     let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
@@ -879,6 +883,9 @@ public class YandexWaveRadioPanel extends IScriptable {
         if btn.col == 0 {
           active = paused;
           if IsDefined(btn.label) { btn.label.SetText(paused ? "ИГРАТЬ >" : "ПАУЗА ||"); }
+        } else if btn.col == 2 {
+          active = liked;
+          if IsDefined(btn.label) { btn.label.SetText(liked ? "В ЛЮБИМОМ" : "ЛАЙК"); }
         }
       } else if btn.row == 1 {
         active = Equals(btn.value, mood);
@@ -894,9 +901,10 @@ public class YandexWaveRadioPanel extends IScriptable {
       }
 
       let hovered: Bool = this.m_hoverRow == btn.row && this.m_hoverCol == btn.col;
+      let isGold: Bool = active && btn.row == 0 && (btn.col == 0 || btn.col == 2);
 
       if IsDefined(btn.bg) {
-        if active && btn.row == 0 && btn.col == 0 {
+        if isGold {
           btn.bg.SetTintColor(new HDRColor(0.32, 0.24, 0.08, 0.95));
         } else if active {
           btn.bg.SetTintColor(new HDRColor(0.10, 0.30, 0.36, 0.95));
@@ -911,7 +919,7 @@ public class YandexWaveRadioPanel extends IScriptable {
         if hovered {
           btn.border.SetColor(new HDRColor(0.95, 0.97, 1.0, 0.96));
           btn.border.SetThickness(3.0);
-        } else if active && btn.row == 0 && btn.col == 0 {
+        } else if isGold {
           btn.border.SetColor(new HDRColor(1.0, 0.85, 0.25, 0.96));
           btn.border.SetThickness(3.0);
         } else if active {
@@ -924,7 +932,7 @@ public class YandexWaveRadioPanel extends IScriptable {
       }
 
       if IsDefined(btn.label) {
-        if active && btn.row == 0 && btn.col == 0 {
+        if isGold {
           btn.label.SetTintColor(new HDRColor(1.0, 0.88, 0.32, 1.0));
         } else if active {
           btn.label.SetTintColor(new HDRColor(0.45, 0.98, 1.0, 1.0));
