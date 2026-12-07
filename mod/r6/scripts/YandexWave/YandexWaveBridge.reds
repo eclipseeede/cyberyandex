@@ -14,11 +14,22 @@ public native class YandexWaveBridge extends IScriptable {
   public static native func GetErrorMessage() -> String;
   public static native func IsStationActive() -> Bool;
 
+  public static native func HasToken() -> Bool;
+  public static native func GetMaskedToken() -> String;
+  public static native func GetTokenActionMessage() -> String;
+  public static native func IsUserPaused() -> Bool;
+  public static native func GetTrackElapsedSeconds() -> Int32;
+  public static native func GetTrackDurationSeconds() -> Int32;
+
   public static native func Skip() -> Void;
   public static native func ToggleLike() -> Void;
   public static native func Dislike() -> Void;
   public static native func SetWaveSettings(mood: String, diversity: String, language: String) -> Void;
   public static native func SetStationActive(active: Bool) -> Void;
+  public static native func ToggleUserPause() -> Void;
+  public static native func Reconnect() -> Void;
+  public static native func OpenTokenBrowser() -> Void;
+  public static native func PasteTokenFromClipboard() -> Bool;
 }
 
 public abstract class YandexWaveLabels {

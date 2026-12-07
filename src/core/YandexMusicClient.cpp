@@ -611,6 +611,7 @@ HttpResponse ReadAsyncResponseBody(
 struct WinHttpBackend::SessionState {
     std::mutex mutex;
     WinHttpHandle session;
+    WinHttpHandle directSession;
 
     HINTERNET EnsureSession() {
         std::lock_guard<std::mutex> lock(mutex);
@@ -641,7 +642,196 @@ struct WinHttpBackend::SessionState {
         session.Reset(h);
         return session.handle;
     }
+
+    HINTERNET EnsureDirectSession() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (directSession.handle != nullptr) {
+            return directSession.handle;
+        }
+
+        HINTERNET h = WinHttpOpen(
+            L"YandexWave/1.0",
+            WINHTTP_ACCESS_TYPE_NO_PROXY,
+            WINHTTP_NO_PROXY_NAME,
+            WINHTTP_NO_PROXY_BYPASS,
+            WINHTTP_FLAG_ASYNC);
+        if (h == nullptr) {
+            return nullptr;
+        }
+
+        const int timeout = static_cast<int>(kDefaultTimeoutMs);
+        WinHttpSetTimeouts(h, timeout, timeout, timeout, timeout);
+        directSession.Reset(h);
+        return directSession.handle;
+    }
 };
+
+namespace {
+
+HttpResponse ExecuteWinHttpOnSession(
+    HINTERNET hSession,
+    const ParsedUrl& parsed,
+    const std::wstring& methodW,
+    const HttpRequest& req,
+    const std::atomic<bool>& cancelFlag) {
+    WinHttpHandle hConnect(
+        WinHttpConnect(hSession, parsed.host.c_str(), parsed.port, 0));
+    if (hConnect.handle == nullptr) {
+        return MakeWinHttpFailure("WinHttpConnect", GetLastError(), false);
+    }
+
+    auto state = std::make_shared<AsyncRequestState>();
+    if (state->completionEvent == nullptr || state->closedEvent == nullptr) {
+        return MakeWinHttpFailure("CreateEventW", GetLastError(), false);
+    }
+
+    const DWORD openFlags = parsed.isHttps ? WINHTTP_FLAG_SECURE : 0;
+    AsyncRequestGuard reqGuard;
+    reqGuard.state = state;
+    reqGuard.handle = WinHttpOpenRequest(
+        hConnect.handle,
+        methodW.c_str(),
+        parsed.objectPath.c_str(),
+        nullptr,
+        WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,
+        openFlags);
+    if (reqGuard.handle == nullptr) {
+        return MakeWinHttpFailure("WinHttpOpenRequest", GetLastError(), false);
+    }
+
+    DWORD_PTR ctxVal = reinterpret_cast<DWORD_PTR>(state.get());
+    if (!WinHttpSetOption(
+            reqGuard.handle,
+            WINHTTP_OPTION_CONTEXT_VALUE,
+            &ctxVal,
+            sizeof(ctxVal))) {
+        return MakeWinHttpFailure("WinHttpSetOption(CONTEXT_VALUE)", GetLastError(), false);
+    }
+
+    const uint32_t effectiveTimeout = req.timeoutMs == 0 ? kDefaultTimeoutMs : req.timeoutMs;
+    const int timeoutMs = static_cast<int>(std::min<uint32_t>(effectiveTimeout, 120000));
+    WinHttpSetTimeouts(reqGuard.handle, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
+
+    DWORD decompression = WINHTTP_DECOMPRESSION_FLAG_GZIP;
+    WinHttpSetOption(
+        reqGuard.handle,
+        WINHTTP_OPTION_DECOMPRESSION,
+        &decompression,
+        sizeof(decompression));
+
+    {
+        std::lock_guard<std::mutex> lock(state->mtx);
+        state->selfKeepAlive = state;
+    }
+    const WINHTTP_STATUS_CALLBACK prevCallback = WinHttpSetStatusCallback(
+        reqGuard.handle,
+        &AsyncStatusCallback,
+        WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING,
+        0);
+    if (prevCallback == WINHTTP_INVALID_STATUS_CALLBACK) {
+        const DWORD err = GetLastError();
+        std::lock_guard<std::mutex> lock(state->mtx);
+        state->selfKeepAlive.reset();
+        return MakeWinHttpFailure("WinHttpSetStatusCallback", err, false);
+    }
+    reqGuard.callbackInstalled = true;
+
+    const std::string headersUtf8 = BuildHeadersText(req);
+    if (!headersUtf8.empty()) {
+        const std::wstring headersW = Utf8ToWide(headersUtf8);
+        if (headersW.empty()) {
+            return MakeWinHttpFailure("Utf8ToWide(headers)", ERROR_INVALID_PARAMETER, false);
+        }
+        if (!WinHttpAddRequestHeaders(
+                reqGuard.handle,
+                headersW.c_str(),
+                static_cast<DWORD>(headersW.size()),
+                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
+            return MakeWinHttpFailure("WinHttpAddRequestHeaders", GetLastError(), false);
+        }
+    }
+
+    if (cancelFlag.load(std::memory_order_acquire)) {
+        HttpResponse resp;
+        resp.cancelled = true;
+        return resp;
+    }
+
+    if (req.body.size() > static_cast<size_t>(std::numeric_limits<DWORD>::max())) {
+        HttpResponse resp;
+        resp.networkError = true;
+        resp.errorDetail = "Request body too large";
+        return resp;
+    }
+
+    state->requestBody = req.body;
+    const DWORD bodyLen = static_cast<DWORD>(state->requestBody.size());
+    LPVOID bodyPtr = bodyLen > 0 ? state->requestBody.data() : WINHTTP_NO_REQUEST_DATA;
+
+    state->PrepareNextWait();
+    if (!WinHttpSendRequest(
+            reqGuard.handle,
+            WINHTTP_NO_ADDITIONAL_HEADERS,
+            0,
+            bodyPtr,
+            bodyLen,
+            bodyLen,
+            reinterpret_cast<DWORD_PTR>(state.get()))) {
+        return MakeWinHttpFailure(
+            "WinHttpSendRequest",
+            GetLastError(),
+            cancelFlag.load(std::memory_order_acquire));
+    }
+
+    bool cancelled = false;
+    DWORD winErr = 0;
+    if (!WaitForAsyncPhase(
+            *state,
+            WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE,
+            cancelFlag,
+            cancelled,
+            winErr)) {
+        return MakeWinHttpFailure("WinHttpSendRequest", winErr, cancelled);
+    }
+
+    state->PrepareNextWait();
+    if (!WinHttpReceiveResponse(reqGuard.handle, nullptr)) {
+        return MakeWinHttpFailure(
+            "WinHttpReceiveResponse",
+            GetLastError(),
+            cancelFlag.load(std::memory_order_acquire));
+    }
+
+    if (!WaitForAsyncPhase(
+            *state,
+            WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE,
+            cancelFlag,
+            cancelled,
+            winErr)) {
+        return MakeWinHttpFailure("WinHttpReceiveResponse", winErr, cancelled);
+    }
+
+    DWORD statusCode = 0;
+    DWORD statusSize = sizeof(statusCode);
+    if (!WinHttpQueryHeaders(
+            reqGuard.handle,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX,
+            &statusCode,
+            &statusSize,
+            WINHTTP_NO_HEADER_INDEX)) {
+        return MakeWinHttpFailure("WinHttpQueryHeaders", GetLastError(), false);
+    }
+
+    return ReadAsyncResponseBody(
+        reqGuard.handle,
+        *state,
+        cancelFlag,
+        static_cast<int>(statusCode));
+}
+
+} // namespace
 
 WinHttpBackend::WinHttpBackend()
     : session_(std::make_unique<SessionState>()) {}
@@ -677,161 +867,18 @@ HttpResponse WinHttpBackend::Send(const HttpRequest& req, const std::atomic<bool
             return MakeWinHttpFailure("WinHttpOpen", GetLastError(), false);
         }
 
-        WinHttpHandle hConnect(
-            WinHttpConnect(hSession, parsed.host.c_str(), parsed.port, 0));
-        if (hConnect.handle == nullptr) {
-            return MakeWinHttpFailure("WinHttpConnect", GetLastError(), false);
-        }
-
-        auto state = std::make_shared<AsyncRequestState>();
-        if (state->completionEvent == nullptr || state->closedEvent == nullptr) {
-            return MakeWinHttpFailure("CreateEventW", GetLastError(), false);
-        }
-
-        const DWORD openFlags = parsed.isHttps ? WINHTTP_FLAG_SECURE : 0;
-        AsyncRequestGuard reqGuard;
-        reqGuard.state = state;
-        reqGuard.handle = WinHttpOpenRequest(
-            hConnect.handle,
-            methodW.c_str(),
-            parsed.objectPath.c_str(),
-            nullptr,
-            WINHTTP_NO_REFERER,
-            WINHTTP_DEFAULT_ACCEPT_TYPES,
-            openFlags);
-        if (reqGuard.handle == nullptr) {
-            return MakeWinHttpFailure("WinHttpOpenRequest", GetLastError(), false);
-        }
-
-        DWORD_PTR ctxVal = reinterpret_cast<DWORD_PTR>(state.get());
-        if (!WinHttpSetOption(
-                reqGuard.handle,
-                WINHTTP_OPTION_CONTEXT_VALUE,
-                &ctxVal,
-                sizeof(ctxVal))) {
-            return MakeWinHttpFailure("WinHttpSetOption(CONTEXT_VALUE)", GetLastError(), false);
-        }
-
-        const uint32_t effectiveTimeout = req.timeoutMs == 0 ? kDefaultTimeoutMs : req.timeoutMs;
-        const int timeoutMs = static_cast<int>(std::min<uint32_t>(effectiveTimeout, 120000));
-        WinHttpSetTimeouts(reqGuard.handle, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
-
-        DWORD decompression = WINHTTP_DECOMPRESSION_FLAG_GZIP;
-        WinHttpSetOption(
-            reqGuard.handle,
-            WINHTTP_OPTION_DECOMPRESSION,
-            &decompression,
-            sizeof(decompression));
-
-        {
-            std::lock_guard<std::mutex> lock(state->mtx);
-            state->selfKeepAlive = state;
-        }
-        const WINHTTP_STATUS_CALLBACK prevCallback = WinHttpSetStatusCallback(
-            reqGuard.handle,
-            &AsyncStatusCallback,
-            WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING,
-            0);
-        if (prevCallback == WINHTTP_INVALID_STATUS_CALLBACK) {
-            const DWORD err = GetLastError();
-            std::lock_guard<std::mutex> lock(state->mtx);
-            state->selfKeepAlive.reset();
-            return MakeWinHttpFailure("WinHttpSetStatusCallback", err, false);
-        }
-        reqGuard.callbackInstalled = true;
-
-        const std::string headersUtf8 = BuildHeadersText(req);
-        if (!headersUtf8.empty()) {
-            const std::wstring headersW = Utf8ToWide(headersUtf8);
-            if (headersW.empty()) {
-                return MakeWinHttpFailure("Utf8ToWide(headers)", ERROR_INVALID_PARAMETER, false);
-            }
-            if (!WinHttpAddRequestHeaders(
-                    reqGuard.handle,
-                    headersW.c_str(),
-                    static_cast<DWORD>(headersW.size()),
-                    WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
-                return MakeWinHttpFailure("WinHttpAddRequestHeaders", GetLastError(), false);
+        HttpResponse resp = ExecuteWinHttpOnSession(hSession, parsed, methodW, req, cancelFlag);
+        if (resp.networkError && !resp.cancelled && !cancelFlag.load(std::memory_order_acquire)) {
+            HINTERNET hDirect = session_->EnsureDirectSession();
+            if (hDirect != nullptr) {
+                HttpResponse directResp =
+                    ExecuteWinHttpOnSession(hDirect, parsed, methodW, req, cancelFlag);
+                if (!directResp.networkError || directResp.cancelled) {
+                    return directResp;
+                }
             }
         }
-
-        if (cancelFlag.load(std::memory_order_acquire)) {
-            HttpResponse resp;
-            resp.cancelled = true;
-            return resp;
-        }
-
-        if (req.body.size() > static_cast<size_t>(std::numeric_limits<DWORD>::max())) {
-            HttpResponse resp;
-            resp.networkError = true;
-            resp.errorDetail = "Request body too large";
-            return resp;
-        }
-
-        state->requestBody = req.body;
-        const DWORD bodyLen = static_cast<DWORD>(state->requestBody.size());
-        LPVOID bodyPtr = bodyLen > 0 ? state->requestBody.data() : WINHTTP_NO_REQUEST_DATA;
-
-        state->PrepareNextWait();
-        if (!WinHttpSendRequest(
-                reqGuard.handle,
-                WINHTTP_NO_ADDITIONAL_HEADERS,
-                0,
-                bodyPtr,
-                bodyLen,
-                bodyLen,
-                reinterpret_cast<DWORD_PTR>(state.get()))) {
-            return MakeWinHttpFailure(
-                "WinHttpSendRequest",
-                GetLastError(),
-                cancelFlag.load(std::memory_order_acquire));
-        }
-
-        bool cancelled = false;
-        DWORD winErr = 0;
-        if (!WaitForAsyncPhase(
-                *state,
-                WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE,
-                cancelFlag,
-                cancelled,
-                winErr)) {
-            return MakeWinHttpFailure("WinHttpSendRequest", winErr, cancelled);
-        }
-
-        state->PrepareNextWait();
-        if (!WinHttpReceiveResponse(reqGuard.handle, nullptr)) {
-            return MakeWinHttpFailure(
-                "WinHttpReceiveResponse",
-                GetLastError(),
-                cancelFlag.load(std::memory_order_acquire));
-        }
-
-        if (!WaitForAsyncPhase(
-                *state,
-                WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE,
-                cancelFlag,
-                cancelled,
-                winErr)) {
-            return MakeWinHttpFailure("WinHttpReceiveResponse", winErr, cancelled);
-        }
-
-        DWORD statusCode = 0;
-        DWORD statusSize = sizeof(statusCode);
-        if (!WinHttpQueryHeaders(
-                reqGuard.handle,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                WINHTTP_HEADER_NAME_BY_INDEX,
-                &statusCode,
-                &statusSize,
-                WINHTTP_NO_HEADER_INDEX)) {
-            return MakeWinHttpFailure("WinHttpQueryHeaders", GetLastError(), false);
-        }
-
-        return ReadAsyncResponseBody(
-            reqGuard.handle,
-            *state,
-            cancelFlag,
-            static_cast<int>(statusCode));
+        return resp;
     } catch (...) {
         HttpResponse resp;
         resp.networkError = true;
@@ -848,9 +895,19 @@ YandexMusicClient::YandexMusicClient(
       backend_(backend ? std::move(backend) : std::make_shared<WinHttpBackend>()),
       logger_(logger != nullptr ? logger : &Logger::Instance()) {}
 
+void YandexMusicClient::SetOAuthToken(std::string token) {
+    std::lock_guard<std::mutex> lock(tokenMutex_);
+    oauthToken_ = std::move(token);
+}
+
 std::vector<std::pair<std::string, std::string>> YandexMusicClient::BuildApiHeaders() const {
+    std::string tokenCopy;
+    {
+        std::lock_guard<std::mutex> lock(tokenMutex_);
+        tokenCopy = oauthToken_;
+    }
     return {
-        {"Authorization", "OAuth " + oauthToken_},
+        {"Authorization", "OAuth " + tokenCopy},
         // API Яндекса отвергает заголовок X-Yandex-Music-Device (HTTP 400
         // invalid-device-header) для /rotor/station/user:onyourwave/*, поэтому
         // он намеренно не отправляется.

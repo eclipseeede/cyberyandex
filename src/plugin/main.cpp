@@ -133,7 +133,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(
                 &logger);
             waveController->Start();
 
-            YandexWaveBridge::AttachController(waveController.get());
+            YandexWaveBridge::AttachController(waveController.get(), pluginDir / L"config.json");
             runtime.streamServer = std::move(streamServer);
             runtime.waveController = std::move(waveController);
             runtime.loaded = true;

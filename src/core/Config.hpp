@@ -24,5 +24,11 @@ struct ConfigLoadResult {
 };
 
 ConfigLoadResult LoadConfigFromFile(const std::filesystem::path& path);
+std::string ExtractOAuthToken(std::string_view rawInput);
+std::string MaskOAuthToken(std::string_view token);
+bool SaveOAuthTokenToFile(
+    const std::filesystem::path& path,
+    std::string_view token,
+    std::string& outError);
 
 } // namespace yw

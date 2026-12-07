@@ -3,6 +3,7 @@
 #include <RedLib.hpp>
 
 #include <cstdint>
+#include <filesystem>
 
 namespace yw {
 class WaveController;
@@ -10,7 +11,9 @@ class WaveController;
 
 class YandexWaveBridge : public Red::IScriptable {
 public:
-    static void AttachController(yw::WaveController* controller) noexcept;
+    static void AttachController(
+        yw::WaveController* controller,
+        std::filesystem::path configPath = {}) noexcept;
     static void DetachController() noexcept;
 
     static uint64_t GetStateRevision();
@@ -25,11 +28,22 @@ public:
     static Red::CString GetErrorMessage();
     static bool IsStationActive();
 
+    static bool HasToken();
+    static Red::CString GetMaskedToken();
+    static Red::CString GetTokenActionMessage();
+    static bool IsUserPaused();
+    static int32_t GetTrackElapsedSeconds();
+    static int32_t GetTrackDurationSeconds();
+
     static void Skip();
     static void ToggleLike();
     static void Dislike();
     static void SetWaveSettings(Red::CString mood, Red::CString diversity, Red::CString language);
     static void SetStationActive(bool active);
+    static void ToggleUserPause();
+    static void Reconnect();
+    static void OpenTokenBrowser();
+    static bool PasteTokenFromClipboard();
 
     RTTI_IMPL_TYPEINFO(YandexWaveBridge);
     RTTI_IMPL_ALLOCATOR();

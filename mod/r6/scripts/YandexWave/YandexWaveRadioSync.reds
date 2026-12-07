@@ -131,10 +131,7 @@ public class YandexWaveRadioSync extends ScriptableService {
       return;
     }
     let key: EInputKey = event.GetKey();
-    if NotEquals(key, EInputKey.IK_F6)
-      && NotEquals(key, EInputKey.IK_F7)
-      && NotEquals(key, EInputKey.IK_F8)
-      && NotEquals(key, EInputKey.IK_F9) {
+    if NotEquals(key, EInputKey.IK_F8) && NotEquals(key, EInputKey.IK_F9) {
       return;
     }
     if this.IsPreGame() {
@@ -157,26 +154,6 @@ public class YandexWaveRadioSync extends ScriptableService {
     let status: Int32 = YandexWaveBridge.GetStatusCode();
     let hasTrack: Bool = StrLen(YandexWaveBridge.GetTrackTitle()) > 0 || StrLen(YandexWaveBridge.GetTrackArtist()) > 0;
     let blockedMsg: String = this.ActionErrorText(status, hasTrack);
-
-    if Equals(key, EInputKey.IK_F6) {
-      let wasLiked: Bool = YandexWaveBridge.IsLiked();
-      YandexWaveBridge.ToggleLike();
-      let nowLiked: Bool = YandexWaveBridge.IsLiked();
-      if NotEquals(nowLiked, wasLiked) {
-        YandexWaveHudToast.ShowAction(gi, nowLiked ? "Моя волна — Лайк" : "Моя волна — Лайк снят");
-      } else if StrLen(blockedMsg) > 0 {
-        YandexWaveHudToast.ShowAction(gi, blockedMsg);
-      } else {
-        YandexWaveHudToast.ShowAction(gi, nowLiked ? "Моя волна — Лайк" : "Моя волна — Лайк снят");
-      }
-      return;
-    }
-
-    if Equals(key, EInputKey.IK_F7) {
-      YandexWaveBridge.Dislike();
-      YandexWaveHudToast.ShowAction(gi, StrLen(blockedMsg) > 0 ? blockedMsg : "Моя волна — Дизлайк (пропуск)");
-      return;
-    }
 
     if Equals(key, EInputKey.IK_F8) {
       YandexWaveBridge.Skip();

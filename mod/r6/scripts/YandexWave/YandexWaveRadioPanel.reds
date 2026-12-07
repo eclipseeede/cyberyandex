@@ -95,11 +95,24 @@ public class YandexWavePanelButton extends IScriptable {
 
 public class YandexWaveRadioPanel extends IScriptable {
   private let m_owner: wref<VehicleRadioPopupGameController>;
-  private let m_root: wref<inkCanvas>;
+  private let m_settingsRoot: wref<inkCanvas>;
+  private let m_playerRoot: wref<inkCanvas>;
+
+  // Right panel (Standard Player) widgets
   private let m_statusText: wref<inkText>;
   private let m_trackTitle: wref<inkText>;
   private let m_trackArtist: wref<inkText>;
   private let m_infoText: wref<inkText>;
+  private let m_progressFill: wref<inkRectangle>;
+  private let m_elapsedText: wref<inkText>;
+  private let m_durationText: wref<inkText>;
+  private let m_eqBars: array<wref<inkRectangle>>;
+  private let m_animStep: Int32;
+
+  // Left panel (Mod Settings + Token + Tutorial) widgets
+  private let m_tokenBadge: wref<inkText>;
+  private let m_tokenDetail: wref<inkText>;
+
   private let m_buttons: array<ref<YandexWavePanelButton>>;
   private let m_clicks: array<ref<YandexWavePanelClick>>;
 
@@ -133,21 +146,28 @@ public class YandexWaveRadioPanel extends IScriptable {
       return;
     }
 
-    // Sized to match the full Radioport window height (1380px) and placed cleanly to the right
-    // of the Radioport scrollbar (left edge +660, right edge +1820, aligned with Radioport header/bottom).
+    // Symmetrical dual panels flanking Radioport (1160x1380 each, aligned top/bottom with Radioport).
+    // Left panel: X = -1820..-660 | Radioport: -563..+581 | Right panel: X = +660..+1820.
     let panelW: Float = 1160.0;
     let panelH: Float = 1380.0;
     let contentW: Float = 1072.0; // 1160 - 44*2 padding
 
+    this.BuildLeftSettingsPanel(host, panelW, panelH, contentW);
+    this.BuildRightPlayerPanel(host, panelW, panelH, contentW);
+
+    this.Refresh(true);
+    this.UpdateVisuals();
+  }
+
+  private func CreatePanelFrame(host: ref<inkCompoundWidget>, name: CName, offsetX: Float, offsetY: Float, panelW: Float, panelH: Float) -> ref<inkCanvas> {
     let root: ref<inkCanvas> = new inkCanvas();
-    root.SetName(n"yandexWavePanel");
+    root.SetName(name);
     root.SetAnchor(inkEAnchor.Centered);
     root.SetAnchorPoint(new Vector2(0.5, 0.5));
-    root.SetTranslation(new Vector2(1240.0, -80.0));
+    root.SetTranslation(new Vector2(offsetX, offsetY));
     root.SetSize(new Vector2(panelW, panelH));
     root.SetVisible(false);
     root.Reparent(host, -1);
-    this.m_root = root;
 
     let bg: ref<inkRectangle> = new inkRectangle();
     bg.SetName(n"ywBg");
@@ -165,24 +185,188 @@ public class YandexWaveRadioPanel extends IScriptable {
     let outerBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
     outerBorder.Build(root, panelW, panelH, 3.0, new HDRColor(0.37, 0.96, 1.0, 0.58));
 
+    return root;
+  }
+
+  // --- LEFT PANEL: Mod Settings (My Wave + Token + Tutorial) ---
+  private func BuildLeftSettingsPanel(host: ref<inkCompoundWidget>, panelW: Float, panelH: Float, contentW: Float) -> Void {
+    let root: ref<inkCanvas> = this.CreatePanelFrame(host, n"yandexWaveSettingsPanel", -1240.0, -80.0, panelW, panelH);
+    this.m_settingsRoot = root;
+
     let layout: ref<inkVerticalPanel> = new inkVerticalPanel();
-    layout.SetName(n"ywLayout");
+    layout.SetName(n"ywSettingsLayout");
     layout.SetAnchor(inkEAnchor.Fill);
-    layout.SetMargin(new inkMargin(44.0, 42.0, 44.0, 40.0));
+    layout.SetMargin(new inkMargin(44.0, 36.0, 44.0, 32.0));
     layout.Reparent(root);
 
-    // Header row
+    // Header
     let header: ref<inkCanvas> = new inkCanvas();
-    header.SetName(n"ywHeader");
-    header.SetSize(new Vector2(contentW, 64.0));
+    header.SetName(n"ywSetHeader");
+    header.SetSize(new Vector2(contentW, 58.0));
     header.Reparent(layout);
 
-    let title: ref<inkText> = this.MakeText(n"ywTitle", "МОЯ ВОЛНА", 50, n"Semi-Bold", new HDRColor(0.95, 0.24, 0.29, 1.0));
+    let title: ref<inkText> = this.MakeText(n"ywSetTitle", "НАСТРОЙКИ МОДА", 46, n"Semi-Bold", new HDRColor(0.95, 0.24, 0.29, 1.0));
     title.SetAnchor(inkEAnchor.CenterLeft);
     title.SetAnchorPoint(new Vector2(0.0, 0.5));
     title.SetHorizontalAlignment(textHorizontalAlignment.Left);
     title.SetVerticalAlignment(textVerticalAlignment.Center);
-    title.SetSize(new Vector2(580.0, 64.0));
+    title.SetSize(new Vector2(620.0, 58.0));
+    title.Reparent(header);
+
+    let sub: ref<inkText> = this.MakeText(n"ywSetSub", "МОЯ ВОЛНА", 30, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.90));
+    sub.SetAnchor(inkEAnchor.CenterRight);
+    sub.SetAnchorPoint(new Vector2(1.0, 0.5));
+    sub.SetHorizontalAlignment(textHorizontalAlignment.Right);
+    sub.SetVerticalAlignment(textVerticalAlignment.Center);
+    sub.SetSize(new Vector2(420.0, 58.0));
+    sub.Reparent(header);
+
+    this.AddDivider(layout, 14.0, 18.0, new HDRColor(0.37, 0.96, 1.0, 0.45), contentW);
+
+    // Row 1: Настроение (1072 = 152 + 14 + 204 + 14 + 216 + 14 + 236 + 14 + 208)
+    this.AddSectionLabel(layout, "НАСТРОЕНИЕ ВОЛНЫ", 4.0, contentW);
+    let row1: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow1", 10.0);
+    this.AddButton(row1, 1, 0, "Всё", "all", 152.0, 78.0, 28, 0.0);
+    this.AddButton(row1, 1, 1, "Бодрое", "active", 204.0, 78.0, 28, 14.0);
+    this.AddButton(row1, 1, 2, "Весёлое", "fun", 216.0, 78.0, 28, 14.0);
+    this.AddButton(row1, 1, 3, "Спокойное", "calm", 236.0, 78.0, 28, 14.0);
+    this.AddButton(row1, 1, 4, "Грустное", "sad", 208.0, 78.0, 28, 14.0);
+
+    // Row 2: Характер (1072 = 254 + 16 + 256 + 16 + 266 + 16 + 248)
+    this.AddSectionLabel(layout, "ХАРАКТЕР ПОДБОРКИ", 20.0, contentW);
+    let row2: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow2", 10.0);
+    this.AddButton(row2, 2, 0, "Обычный", "default", 254.0, 78.0, 28, 0.0);
+    this.AddButton(row2, 2, 1, "Любимое", "favorite", 256.0, 78.0, 28, 16.0);
+    this.AddButton(row2, 2, 2, "Популярное", "popular", 266.0, 78.0, 28, 16.0);
+    this.AddButton(row2, 2, 3, "Незнакомое", "discover", 248.0, 78.0, 28, 16.0);
+
+    // Row 3: Язык (1072 = 344 + 18 + 344 + 18 + 348)
+    this.AddSectionLabel(layout, "ЯЗЫК ТРЕКОВ", 20.0, contentW);
+    let row3: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow3", 10.0);
+    this.AddButton(row3, 3, 0, "Любой", "any", 344.0, 78.0, 28, 0.0);
+    this.AddButton(row3, 3, 1, "Русский", "russian", 344.0, 78.0, 28, 18.0);
+    this.AddButton(row3, 3, 2, "Иностранный", "not-russian", 348.0, 78.0, 28, 18.0);
+
+    this.AddDivider(layout, 24.0, 20.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
+
+    // Token management section
+    this.AddSectionLabel(layout, "ТОКЕН ЯНДЕКС МУЗЫКИ", 2.0, contentW);
+
+    let tokenCard: ref<inkCanvas> = new inkCanvas();
+    tokenCard.SetName(n"ywTokenCard");
+    tokenCard.SetSize(new Vector2(contentW, 122.0));
+    tokenCard.SetMargin(new inkMargin(0.0, 12.0, 0.0, 0.0));
+    tokenCard.Reparent(layout);
+
+    let tokenBg: ref<inkRectangle> = new inkRectangle();
+    tokenBg.SetName(n"ywTokenBg");
+    tokenBg.SetAnchor(inkEAnchor.Fill);
+    tokenBg.SetTintColor(new HDRColor(0.075, 0.095, 0.14, 0.90));
+    tokenBg.Reparent(tokenCard);
+
+    let tokenBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
+    tokenBorder.Build(tokenCard, contentW, 122.0, 2.0, new HDRColor(0.37, 0.96, 1.0, 0.34));
+
+    let tokenCap: ref<inkText> = this.MakeText(n"ywTokenCap", "СТАТУС АВТОРИЗАЦИИ", 24, n"Medium", new HDRColor(0.64, 0.74, 0.84, 0.92));
+    tokenCap.SetAnchor(inkEAnchor.TopLeft);
+    tokenCap.SetAnchorPoint(new Vector2(0.0, 0.0));
+    tokenCap.SetMargin(new inkMargin(26.0, 18.0, 0.0, 0.0));
+    tokenCap.SetSize(new Vector2(540.0, 32.0));
+    tokenCap.SetFitToContent(false);
+    tokenCap.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    tokenCap.Reparent(tokenCard);
+
+    let tokenBadge: ref<inkText> = this.MakeText(n"ywTokenBadge", "ПРОВЕРКА...", 26, n"Semi-Bold", new HDRColor(0.37, 0.96, 1.0, 0.96));
+    tokenBadge.SetAnchor(inkEAnchor.TopRight);
+    tokenBadge.SetAnchorPoint(new Vector2(1.0, 0.0));
+    tokenBadge.SetMargin(new inkMargin(0.0, 18.0, 26.0, 0.0));
+    tokenBadge.SetSize(new Vector2(460.0, 32.0));
+    tokenBadge.SetFitToContent(false);
+    tokenBadge.SetHorizontalAlignment(textHorizontalAlignment.Right);
+    tokenBadge.Reparent(tokenCard);
+    this.m_tokenBadge = tokenBadge;
+
+    let tokenDetail: ref<inkText> = this.MakeText(n"ywTokenDetail", "", 27, n"Regular", new HDRColor(0.92, 0.95, 1.0, 0.96));
+    tokenDetail.SetAnchor(inkEAnchor.TopLeft);
+    tokenDetail.SetAnchorPoint(new Vector2(0.0, 0.0));
+    tokenDetail.SetMargin(new inkMargin(26.0, 62.0, 26.0, 0.0));
+    tokenDetail.SetSize(new Vector2(contentW - 52.0, 44.0));
+    tokenDetail.SetFitToContent(false);
+    tokenDetail.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    tokenDetail.SetVerticalAlignment(textVerticalAlignment.Center);
+    tokenDetail.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
+    tokenDetail.Reparent(tokenCard);
+    this.m_tokenDetail = tokenDetail;
+
+    // Row 4: Token action buttons (1072 = 358 + 16 + 402 + 16 + 280)
+    let row4: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow4", 14.0);
+    this.AddButton(row4, 4, 0, "ОТКРЫТЬ В БРАУЗЕРЕ", "open_oauth", 358.0, 86.0, 26, 0.0);
+    this.AddButton(row4, 4, 1, "ВСТАВИТЬ ИЗ БУФЕРА", "paste_token", 402.0, 86.0, 26, 16.0);
+    this.AddButton(row4, 4, 2, "ПЕРЕПОДКЛЮЧИТЬ", "reconnect", 280.0, 86.0, 25, 16.0);
+
+    this.AddDivider(layout, 24.0, 20.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
+
+    // Tutorial section
+    this.AddSectionLabel(layout, "КАК ПОЛУЧИТЬ ТОКЕН (ТУТОРИАЛ)", 2.0, contentW);
+
+    let tutCard: ref<inkCanvas> = new inkCanvas();
+    tutCard.SetName(n"ywTutCard");
+    tutCard.SetSize(new Vector2(contentW, 336.0));
+    tutCard.SetMargin(new inkMargin(0.0, 12.0, 0.0, 0.0));
+    tutCard.Reparent(layout);
+
+    let tutBg: ref<inkRectangle> = new inkRectangle();
+    tutBg.SetName(n"ywTutBg");
+    tutBg.SetAnchor(inkEAnchor.Fill);
+    tutBg.SetTintColor(new HDRColor(0.06, 0.08, 0.12, 0.88));
+    tutBg.Reparent(tutCard);
+
+    let tutBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
+    tutBorder.Build(tutCard, contentW, 336.0, 2.0, new HDRColor(0.24, 0.36, 0.48, 0.72));
+
+    this.AddTutorialLine(tutCard, 22.0, "1. Нажми «ОТКРЫТЬ В БРАУЗЕРЕ» — откроется вход Яндекс ID.", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
+    this.AddTutorialLine(tutCard, 80.0, "2. Войди в свой аккаунт с Яндекс Плюс и разреши доступ.", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
+    this.AddTutorialLine(tutCard, 138.0, "3. После входа скопируй всю ссылку из адресной строки (Ctrl+C).", new HDRColor(0.92, 0.95, 1.0, 0.96), contentW);
+    this.AddTutorialLine(tutCard, 196.0, "4. Вернись в игру и нажми «ВСТАВИТЬ ИЗ БУФЕРА» — токен сохранится сам.", new HDRColor(0.45, 0.98, 1.0, 0.96), contentW);
+    this.AddTutorialLine(tutCard, 266.0, "Вручную: red4ext\\plugins\\YandexWave\\config.json  (\"oauth_token\")", new HDRColor(0.58, 0.68, 0.78, 0.90), contentW);
+  }
+
+  private func AddTutorialLine(parent: ref<inkCanvas>, topOffset: Float, text: String, color: HDRColor, contentW: Float) -> Void {
+    let line: ref<inkText> = this.MakeText(n"ywTutLine", text, 25, n"Regular", color);
+    line.SetAnchor(inkEAnchor.TopLeft);
+    line.SetAnchorPoint(new Vector2(0.0, 0.0));
+    line.SetMargin(new inkMargin(26.0, topOffset, 26.0, 0.0));
+    line.SetSize(new Vector2(contentW - 52.0, 48.0));
+    line.SetFitToContent(false);
+    line.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    line.SetVerticalAlignment(textVerticalAlignment.Center);
+    line.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
+    line.Reparent(parent);
+  }
+
+  // --- RIGHT PANEL: Standard Media Player (No Like / No Dislike) ---
+  private func BuildRightPlayerPanel(host: ref<inkCompoundWidget>, panelW: Float, panelH: Float, contentW: Float) -> Void {
+    let root: ref<inkCanvas> = this.CreatePanelFrame(host, n"yandexWavePlayerPanel", 1240.0, -80.0, panelW, panelH);
+    this.m_playerRoot = root;
+
+    let layout: ref<inkVerticalPanel> = new inkVerticalPanel();
+    layout.SetName(n"ywPlayerLayout");
+    layout.SetAnchor(inkEAnchor.Fill);
+    layout.SetMargin(new inkMargin(44.0, 36.0, 44.0, 32.0));
+    layout.Reparent(root);
+
+    // Header
+    let header: ref<inkCanvas> = new inkCanvas();
+    header.SetName(n"ywHeader");
+    header.SetSize(new Vector2(contentW, 60.0));
+    header.Reparent(layout);
+
+    let title: ref<inkText> = this.MakeText(n"ywTitle", "МОЯ ВОЛНА", 48, n"Semi-Bold", new HDRColor(0.95, 0.24, 0.29, 1.0));
+    title.SetAnchor(inkEAnchor.CenterLeft);
+    title.SetAnchorPoint(new Vector2(0.0, 0.5));
+    title.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    title.SetVerticalAlignment(textVerticalAlignment.Center);
+    title.SetSize(new Vector2(560.0, 60.0));
     title.Reparent(header);
 
     let statusText: ref<inkText> = this.MakeText(n"ywStatus", "ЗАГРУЗКА...", 32, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.94));
@@ -191,118 +375,187 @@ public class YandexWaveRadioPanel extends IScriptable {
     statusText.SetHorizontalAlignment(textHorizontalAlignment.Right);
     statusText.SetVerticalAlignment(textVerticalAlignment.Center);
     statusText.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
-    statusText.SetSize(new Vector2(460.0, 64.0));
+    statusText.SetSize(new Vector2(480.0, 60.0));
     statusText.Reparent(header);
     this.m_statusText = statusText;
 
-    this.AddDivider(layout, 16.0, 24.0, new HDRColor(0.37, 0.96, 1.0, 0.45), contentW);
+    this.AddDivider(layout, 14.0, 22.0, new HDRColor(0.37, 0.96, 1.0, 0.45), contentW);
 
-    // Now Playing card (explicit inkCanvas coordinates so title and artist never overlap)
+    // Standard Player Now Playing Stage
     let nowCard: ref<inkCanvas> = new inkCanvas();
     nowCard.SetName(n"ywNowCard");
-    nowCard.SetSize(new Vector2(contentW, 300.0));
+    nowCard.SetSize(new Vector2(contentW, 520.0));
     nowCard.Reparent(layout);
 
     let nowBg: ref<inkRectangle> = new inkRectangle();
     nowBg.SetName(n"ywNowBg");
     nowBg.SetAnchor(inkEAnchor.Fill);
-    nowBg.SetTintColor(new HDRColor(0.075, 0.095, 0.14, 0.90));
+    nowBg.SetTintColor(new HDRColor(0.07, 0.09, 0.135, 0.92));
     nowBg.Reparent(nowCard);
 
     let nowBorder: ref<YandexWaveBorder> = new YandexWaveBorder();
-    nowBorder.Build(nowCard, contentW, 300.0, 2.0, new HDRColor(0.37, 0.96, 1.0, 0.34));
+    nowBorder.Build(nowCard, contentW, 520.0, 2.0, new HDRColor(0.37, 0.96, 1.0, 0.36));
 
-    let nowCap: ref<inkText> = this.MakeText(n"ywNowCap", "СЕЙЧАС ИГРАЕТ", 24, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.84));
+    let nowCap: ref<inkText> = this.MakeText(n"ywNowCap", "СЕЙЧАС ИГРАЕТ  |  104.9 FM", 26, n"Medium", new HDRColor(0.37, 0.96, 1.0, 0.86));
     nowCap.SetAnchor(inkEAnchor.TopLeft);
     nowCap.SetAnchorPoint(new Vector2(0.0, 0.0));
-    nowCap.SetMargin(new inkMargin(30.0, 24.0, 30.0, 0.0));
-    nowCap.SetSize(new Vector2(contentW - 60.0, 30.0));
-    nowCap.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    nowCap.SetMargin(new inkMargin(36.0, 28.0, 36.0, 0.0));
+    nowCap.SetSize(new Vector2(contentW - 72.0, 34.0));
+    nowCap.SetFitToContent(false);
+    nowCap.SetHorizontalAlignment(textHorizontalAlignment.Center);
     nowCap.Reparent(nowCard);
 
-    let trackTitle: ref<inkText> = this.MakeText(n"ywTrackTitle", "Моя волна", 50, n"Semi-Bold", new HDRColor(0.97, 0.98, 1.0, 1.0));
+    // Stylized 9-bar wave visualizer centered in upper stage
+    let eqHost: ref<inkCanvas> = new inkCanvas();
+    eqHost.SetName(n"ywEqHost");
+    eqHost.SetAnchor(inkEAnchor.TopCenter);
+    eqHost.SetAnchorPoint(new Vector2(0.5, 0.0));
+    eqHost.SetMargin(new inkMargin(0.0, 82.0, 0.0, 0.0));
+    eqHost.SetSize(new Vector2(360.0, 96.0));
+    eqHost.Reparent(nowCard);
+
+    let barIdx: Int32 = 0;
+    while barIdx < 9 {
+      let bar: ref<inkRectangle> = new inkRectangle();
+      bar.SetName(StringToName(s"ywBar_\(barIdx)"));
+      bar.SetAnchor(inkEAnchor.BottomLeft);
+      bar.SetAnchorPoint(new Vector2(0.0, 1.0));
+      bar.SetMargin(new inkMargin(Cast<Float>(barIdx) * 42.0, 0.0, 0.0, 0.0));
+      bar.SetSize(new Vector2(24.0, 32.0));
+      if barIdx == 4 {
+        bar.SetTintColor(new HDRColor(0.95, 0.24, 0.29, 0.95));
+      } else {
+        bar.SetTintColor(new HDRColor(0.37, 0.96, 1.0, 0.85));
+      }
+      bar.Reparent(eqHost);
+      ArrayPush(this.m_eqBars, bar);
+      barIdx += 1;
+    }
+
+    let trackTitle: ref<inkText> = this.MakeText(n"ywTrackTitle", "Моя волна", 56, n"Semi-Bold", new HDRColor(0.98, 0.99, 1.0, 1.0));
     trackTitle.SetAnchor(inkEAnchor.TopLeft);
     trackTitle.SetAnchorPoint(new Vector2(0.0, 0.0));
-    trackTitle.SetMargin(new inkMargin(30.0, 72.0, 30.0, 0.0));
-    trackTitle.SetSize(new Vector2(contentW - 60.0, 128.0));
+    trackTitle.SetMargin(new inkMargin(36.0, 206.0, 36.0, 0.0));
+    trackTitle.SetSize(new Vector2(contentW - 72.0, 138.0));
     trackTitle.SetFitToContent(false);
-    trackTitle.SetHorizontalAlignment(textHorizontalAlignment.Left);
-    trackTitle.SetVerticalAlignment(textVerticalAlignment.Top);
-    trackTitle.SetWrapping(true, contentW - 60.0, textWrappingPolicy.Default);
+    trackTitle.SetHorizontalAlignment(textHorizontalAlignment.Center);
+    trackTitle.SetVerticalAlignment(textVerticalAlignment.Center);
+    trackTitle.SetWrapping(true, contentW - 72.0, textWrappingPolicy.Default);
     trackTitle.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
     trackTitle.Reparent(nowCard);
     this.m_trackTitle = trackTitle;
 
-    let trackArtist: ref<inkText> = this.MakeText(n"ywTrackArtist", "", 36, n"Regular", new HDRColor(0.76, 0.83, 0.92, 1.0));
+    let trackArtist: ref<inkText> = this.MakeText(n"ywTrackArtist", "", 36, n"Regular", new HDRColor(0.76, 0.84, 0.94, 1.0));
     trackArtist.SetAnchor(inkEAnchor.TopLeft);
     trackArtist.SetAnchorPoint(new Vector2(0.0, 0.0));
-    trackArtist.SetMargin(new inkMargin(30.0, 214.0, 30.0, 0.0));
-    trackArtist.SetSize(new Vector2(contentW - 60.0, 58.0));
+    trackArtist.SetMargin(new inkMargin(36.0, 354.0, 36.0, 0.0));
+    trackArtist.SetSize(new Vector2(contentW - 72.0, 56.0));
     trackArtist.SetFitToContent(false);
-    trackArtist.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    trackArtist.SetHorizontalAlignment(textHorizontalAlignment.Center);
     trackArtist.SetVerticalAlignment(textVerticalAlignment.Center);
     trackArtist.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
     trackArtist.Reparent(nowCard);
     this.m_trackArtist = trackArtist;
 
-    let infoText: ref<inkText> = this.MakeText(n"ywInfo", "", 26, n"Regular", new HDRColor(0.64, 0.74, 0.84, 0.95));
-    infoText.SetSize(new Vector2(contentW, 40.0));
+    let infoText: ref<inkText> = this.MakeText(n"ywInfo", "", 26, n"Regular", new HDRColor(0.58, 0.72, 0.84, 0.94));
+    infoText.SetAnchor(inkEAnchor.TopLeft);
+    infoText.SetAnchorPoint(new Vector2(0.0, 0.0));
+    infoText.SetMargin(new inkMargin(36.0, 440.0, 36.0, 0.0));
+    infoText.SetSize(new Vector2(contentW - 72.0, 44.0));
     infoText.SetFitToContent(false);
-    infoText.SetMargin(new inkMargin(0.0, 18.0, 0.0, 0.0));
-    infoText.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    infoText.SetHorizontalAlignment(textHorizontalAlignment.Center);
     infoText.SetVerticalAlignment(textVerticalAlignment.Center);
     infoText.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
-    infoText.Reparent(layout);
+    infoText.Reparent(nowCard);
     this.m_infoText = infoText;
 
-    // Row 0: Primary actions + Combat/Everywhere toggle (1072 = 256 + 16 + 256 + 16 + 256 + 16 + 256)
-    let row0: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow0", 18.0);
-    this.AddButton(row0, 0, 0, "ЛАЙК", "like", 256.0, 110.0, 30, 0.0);
-    this.AddButton(row0, 0, 1, "ДИЗЛАЙК", "dislike", 256.0, 110.0, 30, 16.0);
-    this.AddButton(row0, 0, 2, "СКИП >>", "skip", 256.0, 110.0, 30, 16.0);
-    this.AddButton(row0, 0, 3, "В БОЮ: ВЫКЛ", "combat", 256.0, 110.0, 28, 16.0);
+    // Progress Bar Block
+    let progBox: ref<inkCanvas> = new inkCanvas();
+    progBox.SetName(n"ywProgressBox");
+    progBox.SetSize(new Vector2(contentW, 88.0));
+    progBox.SetMargin(new inkMargin(0.0, 28.0, 0.0, 0.0));
+    progBox.Reparent(layout);
 
-    this.AddDivider(layout, 28.0, 24.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
+    let progBg: ref<inkRectangle> = new inkRectangle();
+    progBg.SetName(n"ywProgBg");
+    progBg.SetAnchor(inkEAnchor.TopLeft);
+    progBg.SetAnchorPoint(new Vector2(0.0, 0.0));
+    progBg.SetMargin(new inkMargin(0.0, 14.0, 0.0, 0.0));
+    progBg.SetSize(new Vector2(contentW, 12.0));
+    progBg.SetTintColor(new HDRColor(0.14, 0.19, 0.27, 0.95));
+    progBg.Reparent(progBox);
 
-    // Row 1: Настроение (1072 = 152 + 14 + 204 + 14 + 216 + 14 + 236 + 14 + 208)
-    this.AddSectionLabel(layout, "НАСТРОЕНИЕ", 16.0, contentW);
-    let row1: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow1", 18.0);
-    this.AddButton(row1, 1, 0, "Всё", "all", 152.0, 102.0, 30, 0.0);
-    this.AddButton(row1, 1, 1, "Бодрое", "active", 204.0, 102.0, 30, 14.0);
-    this.AddButton(row1, 1, 2, "Весёлое", "fun", 216.0, 102.0, 30, 14.0);
-    this.AddButton(row1, 1, 3, "Спокойное", "calm", 236.0, 102.0, 30, 14.0);
-    this.AddButton(row1, 1, 4, "Грустное", "sad", 208.0, 102.0, 30, 14.0);
+    let progFill: ref<inkRectangle> = new inkRectangle();
+    progFill.SetName(n"ywProgFill");
+    progFill.SetAnchor(inkEAnchor.TopLeft);
+    progFill.SetAnchorPoint(new Vector2(0.0, 0.0));
+    progFill.SetMargin(new inkMargin(0.0, 14.0, 0.0, 0.0));
+    progFill.SetSize(new Vector2(0.0, 12.0));
+    progFill.SetTintColor(new HDRColor(0.37, 0.96, 1.0, 0.96));
+    progFill.Reparent(progBox);
+    this.m_progressFill = progFill;
 
-    // Row 2: Характер (1072 = 254 + 16 + 256 + 16 + 266 + 16 + 248)
-    this.AddSectionLabel(layout, "ХАРАКТЕР", 38.0, contentW);
-    let row2: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow2", 18.0);
-    this.AddButton(row2, 2, 0, "Обычный", "default", 254.0, 102.0, 30, 0.0);
-    this.AddButton(row2, 2, 1, "Любимое", "favorite", 256.0, 102.0, 30, 16.0);
-    this.AddButton(row2, 2, 2, "Популярное", "popular", 266.0, 102.0, 30, 16.0);
-    this.AddButton(row2, 2, 3, "Незнакомое", "discover", 248.0, 102.0, 30, 16.0);
+    let elapsedText: ref<inkText> = this.MakeText(n"ywElapsed", "00:00", 26, n"Medium", new HDRColor(0.76, 0.84, 0.94, 0.94));
+    elapsedText.SetAnchor(inkEAnchor.TopLeft);
+    elapsedText.SetAnchorPoint(new Vector2(0.0, 0.0));
+    elapsedText.SetMargin(new inkMargin(0.0, 42.0, 0.0, 0.0));
+    elapsedText.SetSize(new Vector2(260.0, 34.0));
+    elapsedText.SetFitToContent(false);
+    elapsedText.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    elapsedText.Reparent(progBox);
+    this.m_elapsedText = elapsedText;
 
-    // Row 3: Язык (1072 = 344 + 18 + 344 + 18 + 348)
-    this.AddSectionLabel(layout, "ЯЗЫК", 38.0, contentW);
-    let row3: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow3", 18.0);
-    this.AddButton(row3, 3, 0, "Любой", "any", 344.0, 102.0, 30, 0.0);
-    this.AddButton(row3, 3, 1, "Русский", "russian", 344.0, 102.0, 30, 18.0);
-    this.AddButton(row3, 3, 2, "Иностранный", "not-russian", 348.0, 102.0, 30, 18.0);
+    let durationText: ref<inkText> = this.MakeText(n"ywDuration", "LIVE", 26, n"Medium", new HDRColor(0.58, 0.68, 0.80, 0.90));
+    durationText.SetAnchor(inkEAnchor.TopRight);
+    durationText.SetAnchorPoint(new Vector2(1.0, 0.0));
+    durationText.SetMargin(new inkMargin(0.0, 42.0, 0.0, 0.0));
+    durationText.SetSize(new Vector2(260.0, 34.0));
+    durationText.SetFitToContent(false);
+    durationText.SetHorizontalAlignment(textHorizontalAlignment.Right);
+    durationText.Reparent(progBox);
+    this.m_durationText = durationText;
 
-    let footer: ref<inkText> = this.MakeText(n"ywFooter", "Хоткеи:  F6 Лайк  |  F7 Дизлайк  |  F8 Скип  |  F9 В бою", 24, n"Regular", new HDRColor(0.55, 0.64, 0.74, 0.85));
+    // Row 0: Standard Transport Controls (NO Like, NO Dislike) (1072 = 346 + 16 + 376 + 16 + 318)
+    let row0: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow0", 22.0);
+    this.AddButton(row0, 0, 0, "ПАУЗА", "pause", 346.0, 124.0, 34, 0.0);
+    this.AddButton(row0, 0, 1, "СЛЕДУЮЩИЙ >>", "skip", 376.0, 124.0, 34, 16.0);
+    this.AddButton(row0, 0, 2, "ОБНОВИТЬ", "reconnect_player", 318.0, 124.0, 32, 16.0);
+
+    this.AddDivider(layout, 30.0, 24.0, new HDRColor(1.0, 1.0, 1.0, 0.16), contentW);
+
+    // Row 5: Combat / Everywhere Radio Mode
+    this.AddSectionLabel(layout, "РЕЖИМ ВОСПРОИЗВЕДЕНИЯ", 4.0, contentW);
+    let row5: ref<inkHorizontalPanel> = this.MakeRow(layout, n"ywRow5", 16.0);
+    this.AddButton(row5, 5, 0, "РАДИО В БОЮ И НА ЗАДАНИЯХ: ВЫКЛ", "combat", contentW, 112.0, 32, 0.0);
+
+    let modeDesc: ref<inkText> = this.MakeText(
+      n"ywModeDesc",
+      "Снимает блокировки радио на заданиях, в бою, диалогах и меню; отключает фоновую музыку.",
+      24,
+      n"Regular",
+      new HDRColor(0.60, 0.70, 0.80, 0.90)
+    );
+    modeDesc.SetSize(new Vector2(contentW, 56.0));
+    modeDesc.SetFitToContent(false);
+    modeDesc.SetMargin(new inkMargin(0.0, 18.0, 0.0, 0.0));
+    modeDesc.SetHorizontalAlignment(textHorizontalAlignment.Left);
+    modeDesc.SetVerticalAlignment(textVerticalAlignment.Top);
+    modeDesc.SetWrapping(true, contentW, textWrappingPolicy.Default);
+    modeDesc.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
+    modeDesc.Reparent(layout);
+
+    let footer: ref<inkText> = this.MakeText(n"ywFooter", "Хоткеи:  F8 Следующий трек  |  F9 Радио в бою", 24, n"Regular", new HDRColor(0.55, 0.64, 0.74, 0.85));
     footer.SetSize(new Vector2(contentW, 34.0));
     footer.SetFitToContent(false);
-    footer.SetMargin(new inkMargin(0.0, 44.0, 0.0, 0.0));
+    footer.SetMargin(new inkMargin(0.0, 34.0, 0.0, 0.0));
     footer.SetHorizontalAlignment(textHorizontalAlignment.Left);
     footer.SetVerticalAlignment(textVerticalAlignment.Center);
     footer.SetOverflowPolicy(textOverflowPolicy.AdjustToSize);
     footer.Reparent(layout);
-
-    this.Refresh(true);
-    this.UpdateVisuals();
   }
 
   public func IsShown() -> Bool {
-    return this.m_visible && IsDefined(this.m_root) && this.m_root.IsVisible();
+    return this.m_visible && IsDefined(this.m_playerRoot) && this.m_playerRoot.IsVisible();
   }
 
   public func SetPanelVisible(show: Bool) -> Void {
@@ -317,8 +570,11 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
 
     this.m_visible = show;
-    if IsDefined(this.m_root) {
-      this.m_root.SetVisible(show);
+    if IsDefined(this.m_settingsRoot) {
+      this.m_settingsRoot.SetVisible(show);
+    }
+    if IsDefined(this.m_playerRoot) {
+      this.m_playerRoot.SetVisible(show);
     }
 
     if show {
@@ -342,8 +598,11 @@ public class YandexWaveRadioPanel extends IScriptable {
         btn.root.SetInteractive(false);
       }
     }
-    if IsDefined(this.m_root) {
-      this.m_root.SetVisible(false);
+    if IsDefined(this.m_settingsRoot) {
+      this.m_settingsRoot.SetVisible(false);
+    }
+    if IsDefined(this.m_playerRoot) {
+      this.m_playerRoot.SetVisible(false);
     }
     this.m_owner = null;
   }
@@ -362,7 +621,9 @@ public class YandexWaveRadioPanel extends IScriptable {
       return;
     }
 
+    this.m_animStep += 1;
     this.Refresh(false);
+    this.UpdatePlaybackBar();
     this.ArmPoll();
   }
 
@@ -414,19 +675,31 @@ public class YandexWaveRadioPanel extends IScriptable {
     }
 
     if row == 0 {
+      // Right panel: Standard Player transport
       if col == 0 {
-        YandexWaveBridge.ToggleLike();
+        YandexWaveBridge.ToggleUserPause();
       } else if col == 1 {
-        YandexWaveBridge.Dislike();
-      } else if col == 2 {
         YandexWaveBridge.Skip();
-      } else if col == 3 {
-        let sync = YandexWaveRadioSync.Get();
-        if IsDefined(sync) {
-          sync.ToggleCombatRadioMode();
-        }
+      } else if col == 2 {
+        YandexWaveBridge.Reconnect();
+      }
+    } else if row == 4 {
+      // Left panel: Token controls
+      if col == 0 {
+        YandexWaveBridge.OpenTokenBrowser();
+      } else if col == 1 {
+        YandexWaveBridge.PasteTokenFromClipboard();
+      } else if col == 2 {
+        YandexWaveBridge.Reconnect();
+      }
+    } else if row == 5 {
+      // Right panel: Combat / Everywhere radio toggle
+      let sync = YandexWaveRadioSync.Get();
+      if IsDefined(sync) {
+        sync.ToggleCombatRadioMode();
       }
     } else {
+      // Left panel: Wave settings (rows 1, 2, 3)
       let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
       let diversity: String = this.NonEmpty(YandexWaveBridge.GetDiversity(), "default");
       let language: String = this.NonEmpty(YandexWaveBridge.GetLanguage(), "any");
@@ -447,7 +720,9 @@ public class YandexWaveRadioPanel extends IScriptable {
 
   public func Refresh(force: Bool) -> Void {
     let rev: Uint64 = YandexWaveBridge.GetStateRevision();
+    let tokenMsg: String = YandexWaveBridge.GetTokenActionMessage();
     if !force && this.m_hasRevision && rev == this.m_lastRevision {
+      this.UpdateTokenCard(YandexWaveBridge.GetStatusCode(), tokenMsg);
       return;
     }
     this.m_hasRevision = true;
@@ -488,26 +763,110 @@ public class YandexWaveRadioPanel extends IScriptable {
         this.m_infoText.SetText(errMsg);
         this.m_infoText.SetTintColor(new HDRColor(0.95, 0.36, 0.36, 0.95));
       } else {
-        let sync = YandexWaveRadioSync.Get();
-        let combatTag: String = (IsDefined(sync) && sync.IsCombatRadioMode()) ? "  |  В БОЮ: ВКЛ (ВСЕ БЛОКИ СНЯТЫ)" : "";
         this.m_infoText.SetText(
           YandexWaveLabels.MoodLabel(mood)
           + "  |  "
           + YandexWaveLabels.DiversityLabel(diversity)
           + "  |  "
           + YandexWaveLabels.LanguageLabel(language)
-          + combatTag
         );
-        this.m_infoText.SetTintColor(new HDRColor(0.64, 0.74, 0.84, 0.95));
+        this.m_infoText.SetTintColor(new HDRColor(0.58, 0.72, 0.84, 0.94));
       }
     }
 
+    this.UpdateTokenCard(status, tokenMsg);
+    this.UpdatePlaybackBar();
     this.UpdateVisuals();
   }
 
+  private func UpdateTokenCard(status: Int32, tokenMsg: String) -> Void {
+    let hasTok: Bool = YandexWaveBridge.HasToken();
+    let masked: String = YandexWaveBridge.GetMaskedToken();
+
+    if IsDefined(this.m_tokenBadge) {
+      if !hasTok || status == 2 {
+        this.m_tokenBadge.SetText("НЕ ЗАДАН");
+        this.m_tokenBadge.SetTintColor(new HDRColor(0.95, 0.30, 0.32, 0.98));
+      } else if status == 3 {
+        this.m_tokenBadge.SetText("ОШИБКА ТОКЕНА");
+        this.m_tokenBadge.SetTintColor(new HDRColor(0.95, 0.30, 0.32, 0.98));
+      } else {
+        this.m_tokenBadge.SetText("НАСТРОЕН");
+        this.m_tokenBadge.SetTintColor(new HDRColor(0.37, 0.96, 1.0, 0.96));
+      }
+    }
+
+    if IsDefined(this.m_tokenDetail) {
+      if StrLen(tokenMsg) > 0 {
+        this.m_tokenDetail.SetText(tokenMsg);
+        this.m_tokenDetail.SetTintColor(new HDRColor(0.96, 0.88, 0.42, 0.96));
+      } else if hasTok {
+        this.m_tokenDetail.SetText("Токен: " + masked);
+        this.m_tokenDetail.SetTintColor(new HDRColor(0.86, 0.92, 0.98, 0.96));
+      } else {
+        this.m_tokenDetail.SetText("Нажми «ОТКРЫТЬ В БРАУЗЕРЕ», скопируй URL и нажми «ВСТАВИТЬ»");
+        this.m_tokenDetail.SetTintColor(new HDRColor(0.95, 0.46, 0.46, 0.96));
+      }
+    }
+  }
+
+  private func UpdatePlaybackBar() -> Void {
+    let elapsed: Int32 = YandexWaveBridge.GetTrackElapsedSeconds();
+    let duration: Int32 = YandexWaveBridge.GetTrackDurationSeconds();
+    let status: Int32 = YandexWaveBridge.GetStatusCode();
+    let playing: Bool = status == 0 && !YandexWaveBridge.IsUserPaused();
+
+    if IsDefined(this.m_elapsedText) {
+      this.m_elapsedText.SetText(this.FormatTime(elapsed));
+    }
+    if IsDefined(this.m_durationText) {
+      this.m_durationText.SetText(duration > 0 ? this.FormatTime(duration) : "LIVE");
+    }
+    if IsDefined(this.m_progressFill) {
+      let ratio: Float = 0.0;
+      if duration > 0 {
+        ratio = ClampF(Cast<Float>(elapsed) / Cast<Float>(duration), 0.0, 1.0);
+      } else if playing {
+        ratio = 1.0;
+      }
+      this.m_progressFill.SetSize(new Vector2(1072.0 * ratio, 12.0));
+    }
+
+    // Animate 9 visualizer bars smoothly while live
+    let n: Int32 = ArraySize(this.m_eqBars);
+    let i: Int32 = 0;
+    while i < n {
+      let bar: wref<inkRectangle> = this.m_eqBars[i];
+      if IsDefined(bar) {
+        let h: Float = 14.0;
+        if playing {
+          let phase: Int32 = (this.m_animStep + (i * 3)) % 8;
+          if phase == 0 { h = 34.0; }
+          else if phase == 1 { h = 62.0; }
+          else if phase == 2 { h = 88.0; }
+          else if phase == 3 { h = 54.0; }
+          else if phase == 4 { h = 76.0; }
+          else if phase == 5 { h = 42.0; }
+          else if phase == 6 { h = 68.0; }
+          else { h = 28.0; }
+        }
+        bar.SetSize(new Vector2(24.0, h));
+      }
+      i += 1;
+    }
+  }
+
+  private func FormatTime(totalSec: Int32) -> String {
+    let clamped: Int32 = totalSec < 0 ? 0 : totalSec;
+    let mins: Int32 = clamped / 60;
+    let secs: Int32 = clamped % 60;
+    let mStr: String = mins < 10 ? s"0\(mins)" : s"\(mins)";
+    let sStr: String = secs < 10 ? s"0\(secs)" : s"\(secs)";
+    return mStr + ":" + sStr;
+  }
+
   private func UpdateVisuals() -> Void {
-    let liked: Bool = YandexWaveBridge.IsLiked();
-    let disliked: Bool = YandexWaveBridge.IsDisliked();
+    let paused: Bool = YandexWaveBridge.IsUserPaused();
     let sync = YandexWaveRadioSync.Get();
     let combatMode: Bool = IsDefined(sync) && sync.IsCombatRadioMode();
     let mood: String = this.NonEmpty(YandexWaveBridge.GetMoodEnergy(), "all");
@@ -518,13 +877,8 @@ public class YandexWaveRadioPanel extends IScriptable {
       let active: Bool = false;
       if btn.row == 0 {
         if btn.col == 0 {
-          active = liked;
-          if IsDefined(btn.label) { btn.label.SetText(liked ? "В ЛЮБИМОМ" : "ЛАЙК"); }
-        } else if btn.col == 1 {
-          active = disliked;
-        } else if btn.col == 3 {
-          active = combatMode;
-          if IsDefined(btn.label) { btn.label.SetText(combatMode ? "В БОЮ: ВКЛ" : "В БОЮ: ВЫКЛ"); }
+          active = paused;
+          if IsDefined(btn.label) { btn.label.SetText(paused ? "ИГРАТЬ >" : "ПАУЗА ||"); }
         }
       } else if btn.row == 1 {
         active = Equals(btn.value, mood);
@@ -532,6 +886,11 @@ public class YandexWaveRadioPanel extends IScriptable {
         active = Equals(btn.value, diversity);
       } else if btn.row == 3 {
         active = Equals(btn.value, language);
+      } else if btn.row == 5 && btn.col == 0 {
+        active = combatMode;
+        if IsDefined(btn.label) {
+          btn.label.SetText(combatMode ? "РАДИО В БОЮ И НА ЗАДАНИЯХ: ВКЛ" : "РАДИО В БОЮ И НА ЗАДАНИЯХ: ВЫКЛ");
+        }
       }
 
       let hovered: Bool = this.m_hoverRow == btn.row && this.m_hoverCol == btn.col;
@@ -539,8 +898,6 @@ public class YandexWaveRadioPanel extends IScriptable {
       if IsDefined(btn.bg) {
         if active && btn.row == 0 && btn.col == 0 {
           btn.bg.SetTintColor(new HDRColor(0.32, 0.24, 0.08, 0.95));
-        } else if active && btn.row == 0 && btn.col == 1 {
-          btn.bg.SetTintColor(new HDRColor(0.36, 0.10, 0.12, 0.95));
         } else if active {
           btn.bg.SetTintColor(new HDRColor(0.10, 0.30, 0.36, 0.95));
         } else if hovered {
@@ -557,9 +914,6 @@ public class YandexWaveRadioPanel extends IScriptable {
         } else if active && btn.row == 0 && btn.col == 0 {
           btn.border.SetColor(new HDRColor(1.0, 0.85, 0.25, 0.96));
           btn.border.SetThickness(3.0);
-        } else if active && btn.row == 0 && btn.col == 1 {
-          btn.border.SetColor(new HDRColor(0.95, 0.28, 0.32, 0.96));
-          btn.border.SetThickness(3.0);
         } else if active {
           btn.border.SetColor(new HDRColor(0.37, 0.96, 1.0, 0.96));
           btn.border.SetThickness(3.0);
@@ -572,8 +926,6 @@ public class YandexWaveRadioPanel extends IScriptable {
       if IsDefined(btn.label) {
         if active && btn.row == 0 && btn.col == 0 {
           btn.label.SetTintColor(new HDRColor(1.0, 0.88, 0.32, 1.0));
-        } else if active && btn.row == 0 && btn.col == 1 {
-          btn.label.SetTintColor(new HDRColor(1.0, 0.48, 0.50, 1.0));
         } else if active {
           btn.label.SetTintColor(new HDRColor(0.45, 0.98, 1.0, 1.0));
         } else if hovered {
@@ -604,8 +956,8 @@ public class YandexWaveRadioPanel extends IScriptable {
   }
 
   private func AddSectionLabel(parent: ref<inkVerticalPanel>, text: String, topMargin: Float, width: Float) -> Void {
-    let lbl: ref<inkText> = this.MakeText(n"ywSec", text, 28, n"Semi-Bold", new HDRColor(0.45, 0.86, 0.96, 0.88));
-    lbl.SetSize(new Vector2(width, 34.0));
+    let lbl: ref<inkText> = this.MakeText(n"ywSec", text, 26, n"Semi-Bold", new HDRColor(0.45, 0.86, 0.96, 0.88));
+    lbl.SetSize(new Vector2(width, 32.0));
     lbl.SetFitToContent(false);
     lbl.SetMargin(new inkMargin(0.0, topMargin, 0.0, 0.0));
     lbl.SetHorizontalAlignment(textHorizontalAlignment.Left);
@@ -803,18 +1155,20 @@ protected cb func OnPlayerAttach(playerPuppet: ref<GameObject>) -> Bool {
 }
 
 @wrapMethod(VehicleRadioPopupGameController)
-protected func Select(previous: ref<inkVirtualCompoundItemController>, next: ref<inkVirtualCompoundItemController>) -> Void {
-  wrappedMethod(previous, next);
-  if IsDefined(next) {
-    let row: wref<RadioStationListItemController> = next as RadioStationListItemController;
-    this.m_yandexWaveSelected = IsDefined(row) && row.IsYandexWaveStation();
-    this.UpdateYandexWaveVisibility();
+protected func OnClose() -> Void {
+  if IsDefined(this.m_yandexWavePanel) {
+    this.m_yandexWavePanel.Shutdown();
+    this.m_yandexWavePanel = null;
   }
+  this.m_yandexWaveSelected = false;
+  wrappedMethod();
 }
 
 @wrapMethod(VehicleRadioPopupGameController)
-public func RadioXLShowTab(next: Int32, dir: Int32) -> Void {
-  wrappedMethod(next, dir);
+protected func Select(previous: ref<inkVirtualCompoundItemController>, next: ref<inkVirtualCompoundItemController>) -> Void {
+  wrappedMethod(previous, next);
+  let row: wref<RadioStationListItemController> = next as RadioStationListItemController;
+  this.m_yandexWaveSelected = IsDefined(row) && row.IsYandexWaveStation();
   this.UpdateYandexWaveVisibility();
 }
 
@@ -833,9 +1187,7 @@ protected cb func OnAction(action: ListenerAction, consumer: ListenerActionConsu
 }
 
 @wrapMethod(VehicleRadioPopupGameController)
-protected func OnClose() -> Void {
-  if IsDefined(this.m_yandexWavePanel) {
-    this.m_yandexWavePanel.Shutdown();
-  }
-  wrappedMethod();
+public func RadioXLShowTab(next: Int32, dir: Int32) -> Void {
+  wrappedMethod(next, dir);
+  this.UpdateYandexWaveVisibility();
 }

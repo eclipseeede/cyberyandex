@@ -43,6 +43,13 @@ public:
     void RequestDislike();
     void RequestSetWaveSettings(const WaveSettings& settings);
     void SetStationActive(bool active);
+    void ToggleUserPause();
+    bool IsUserPaused() const;
+    void RequestReconnect();
+    void UpdateToken(std::string newToken);
+    bool HasToken() const;
+    std::string GetMaskedToken() const;
+    double GetTrackElapsedSeconds() const;
 
 private:
     enum class CommandType {
@@ -142,6 +149,7 @@ private:
     bool stopRequested_{false};
     bool inBackoffWait_{false};
     bool retryWakeRequested_{false};
+    bool reconnectRequested_{false};
     std::deque<Command> commands_;
     bool skipPending_{false};
     bool dislikePending_{false};
@@ -152,6 +160,7 @@ private:
 
     StateSnapshot snapshot_;
     bool hasLoadedTrack_{false};
+    bool userPaused_{false};
     bool confirmedLiked_{false};
     uint64_t snapshotGeneration_{0};
     uint64_t latestLikeSeq_{0};

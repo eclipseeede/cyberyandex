@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -69,6 +70,8 @@ public:
         const WaveSettings& settings,
         const std::atomic<bool>& cancel) override;
 
+    void SetOAuthToken(std::string token) override;
+
 private:
     HttpResponse ExecuteBackendRequest(
         const HttpRequest& req,
@@ -92,6 +95,7 @@ private:
 
     void LogWarn(std::string_view message) const;
 
+    mutable std::mutex tokenMutex_;
     std::string oauthToken_;
     std::shared_ptr<IHttpBackend> backend_;
     Logger* logger_{nullptr};

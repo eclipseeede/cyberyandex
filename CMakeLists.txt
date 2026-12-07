@@ -164,6 +164,8 @@ if(YANDEX_WAVE_BUILD_PLUGIN)
             yandex_wave_core
             RED4ext.SDK
             RedLib
+            shell32
+            user32
     )
 endif()
 

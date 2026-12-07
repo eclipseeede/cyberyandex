@@ -203,3 +203,41 @@ TEST_CASE("Logger_ScrubsOAuthTokenFromOutput", "[Logger]") {
     const auto first = content.find("OAuth [REDACTED] and repeat [REDACTED]");
     REQUIRE(first != std::string::npos);
 }
+
+TEST_CASE("ExtractOAuthToken_ParsesRawAndRedirectUrl", "[Config]") {
+    REQUIRE(yw::ExtractOAuthToken("y0_AgAAAA_valid_token_123456") == "y0_AgAAAA_valid_token_123456");
+    REQUIRE(yw::ExtractOAuthToken("  \"y0_AgAAAA_valid_token_123456\"  ") == "y0_AgAAAA_valid_token_123456");
+    REQUIRE(yw::ExtractOAuthToken("OAuth y0_AgAAAA_valid_token_123456") == "y0_AgAAAA_valid_token_123456");
+    REQUIRE(
+        yw::ExtractOAuthToken(
+            "https://music.yandex.ru/#access_token=y0_AgAAAA_from_url_98765&token_type=bearer&expires_in=31536000") ==
+        "y0_AgAAAA_from_url_98765");
+    REQUIRE(yw::ExtractOAuthToken("https://music.yandex.ru/home").empty());
+    REQUIRE(yw::ExtractOAuthToken("short").empty());
+    REQUIRE(yw::MaskOAuthToken("y0_AgAAAA_valid_token_123456") == "y0_AgA...3456");
+}
+
+TEST_CASE("SaveOAuthTokenToFile_PreservesExistingFields", "[Config]") {
+    TempDir tmp("save_token");
+    const auto cfgPath = tmp.path / "config.json";
+    WriteUtf8File(cfgPath, R"({
+        "oauth_token": "old_token_1234567890",
+        "stream_port": 48000,
+        "preferred_bitrate_kbps": 320,
+        "pause_when_inactive": false
+    })");
+
+    std::string err;
+    REQUIRE(yw::SaveOAuthTokenToFile(
+        cfgPath,
+        "https://music.yandex.ru/#access_token=y0_NEW_SAVED_TOKEN_9999&token_type=bearer",
+        err));
+    REQUIRE(err.empty());
+
+    const auto loaded = yw::LoadConfigFromFile(cfgPath);
+    REQUIRE(loaded.ok);
+    REQUIRE(loaded.config.oauthToken == "y0_NEW_SAVED_TOKEN_9999");
+    REQUIRE(loaded.config.streamPort == 48000);
+    REQUIRE(loaded.config.preferredBitrateKbps == 320);
+    REQUIRE(loaded.config.pauseWhenInactive == false);
+}

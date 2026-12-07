@@ -142,4 +142,147 @@ ConfigLoadResult LoadConfigFromFile(const std::filesystem::path& path) {
     }
 }
 
+std::string ExtractOAuthToken(std::string_view rawInput) {
+    std::string text = TrimAsciiWhitespace(rawInput);
+    if (text.empty()) {
+        return {};
+    }
+
+    // Strip wrapping quotes if the user copied JSON/string literal text.
+    if (text.size() >= 2 &&
+        ((text.front() == '"' && text.back() == '"') ||
+         (text.front() == '\'' && text.back() == '\''))) {
+        text = TrimAsciiWhitespace(std::string_view(text).substr(1, text.size() - 2));
+    }
+
+    // Extract from OAuth redirect URL fragment/query: ...#access_token=...&...
+    constexpr std::string_view kKey = "access_token=";
+    if (const size_t pos = text.find(kKey); pos != std::string::npos) {
+        std::string_view tail = std::string_view(text).substr(pos + kKey.size());
+        const size_t endPos = tail.find_first_of("&# \t\r\n\"'");
+        if (endPos != std::string_view::npos) {
+            tail = tail.substr(0, endPos);
+        }
+        text = TrimAsciiWhitespace(tail);
+    } else if (text.find("://") != std::string::npos) {
+        // User copied a URL without access_token=.
+        return {};
+    }
+
+    // Strip optional "OAuth " prefix if copied from an Authorization header.
+    constexpr std::string_view kOAuthPrefix = "OAuth ";
+    if (text.size() > kOAuthPrefix.size() &&
+        std::string_view(text).substr(0, kOAuthPrefix.size()) == kOAuthPrefix) {
+        text = TrimAsciiWhitespace(std::string_view(text).substr(kOAuthPrefix.size()));
+    }
+
+    if (text.size() < 16 || text.size() > 512) {
+        return {};
+    }
+    for (unsigned char ch : text) {
+        if (ch <= 0x20 || ch >= 0x7F || ch == '"' || ch == '\'' || ch == '<' || ch == '>') {
+            return {};
+        }
+    }
+    return text;
+}
+
+std::string MaskOAuthToken(std::string_view token) {
+    if (token.empty()) {
+        return {};
+    }
+    if (token.size() <= 10) {
+        return "****";
+    }
+    std::string out;
+    out.reserve(13);
+    out.append(token.substr(0, 6));
+    out.append("...");
+    out.append(token.substr(token.size() - 4));
+    return out;
+}
+
+bool SaveOAuthTokenToFile(
+    const std::filesystem::path& path,
+    std::string_view token,
+    std::string& outError) {
+    outError.clear();
+    const std::string cleanToken = ExtractOAuthToken(token);
+    if (cleanToken.empty()) {
+        outError = "Некорректный формат токена";
+        return false;
+    }
+
+    try {
+        nlohmann::json root = nlohmann::json::object();
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec) && !ec &&
+            !std::filesystem::is_directory(path, ec)) {
+            std::ifstream existing(path, std::ios::binary);
+            if (existing.is_open()) {
+                std::string content(
+                    (std::istreambuf_iterator<char>(existing)),
+                    std::istreambuf_iterator<char>());
+                StripUtf8Bom(content);
+                auto parsed = nlohmann::json::parse(content, nullptr, false);
+                if (!parsed.is_discarded() && parsed.is_object()) {
+                    root = std::move(parsed);
+                }
+            }
+        }
+
+        root["oauth_token"] = cleanToken;
+        if (!root.contains("stream_port")) {
+            root["stream_port"] = 47321;
+        }
+        if (!root.contains("preferred_bitrate_kbps")) {
+            root["preferred_bitrate_kbps"] = 192;
+        }
+        if (!root.contains("pause_when_inactive")) {
+            root["pause_when_inactive"] = true;
+        }
+        if (!root.contains("station_name")) {
+            root["station_name"] = "Моя волна";
+        }
+
+        if (path.has_parent_path()) {
+            std::filesystem::create_directories(path.parent_path(), ec);
+        }
+
+        std::filesystem::path tmpPath = path;
+        tmpPath += L".tmp";
+        {
+            std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+            if (!out.is_open()) {
+                outError = "Не удалось записать config.json";
+                return false;
+            }
+            const std::string dumped = root.dump(2) + "\n";
+            out.write(dumped.data(), static_cast<std::streamsize>(dumped.size()));
+            out.flush();
+            if (!out.good()) {
+                outError = "Ошибка записи config.json";
+                return false;
+            }
+        }
+
+        std::filesystem::rename(tmpPath, path, ec);
+        if (ec) {
+            std::filesystem::remove(path, ec);
+            ec.clear();
+            std::filesystem::rename(tmpPath, path, ec);
+            if (ec) {
+                std::error_code cleanupEc;
+                std::filesystem::remove(tmpPath, cleanupEc);
+                outError = "Не удалось обновить config.json";
+                return false;
+            }
+        }
+        return true;
+    } catch (...) {
+        outError = "Ошибка сохранения config.json";
+        return false;
+    }
+}
+
 } // namespace yw

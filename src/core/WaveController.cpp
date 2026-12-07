@@ -61,16 +61,22 @@ void WaveController::Start() {
         bool shouldPause = false;
         {
             std::lock_guard<std::mutex> stateLock(stateMutex_);
-            shouldPause = !snapshot_.stationActive;
+            shouldPause = userPaused_ || !snapshot_.stationActive;
         }
         streamServer_.SetPaused(shouldPause);
     }
 
-    if (config_.oauthToken.empty()) {
+    bool tokenEmpty = false;
+    {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
-        snapshot_.status = StatusCode::MissingToken;
-        snapshot_.errorMessage = std::string(kErrMissingToken);
-        ++snapshot_.revision;
+        tokenEmpty = config_.oauthToken.empty();
+        if (tokenEmpty) {
+            snapshot_.status = StatusCode::MissingToken;
+            snapshot_.errorMessage = std::string(kErrMissingToken);
+            ++snapshot_.revision;
+        }
+    }
+    if (tokenEmpty) {
         return;
     }
 
@@ -86,6 +92,7 @@ void WaveController::Start() {
         stopRequested_ = false;
         inBackoffWait_ = false;
         retryWakeRequested_ = false;
+        reconnectRequested_ = false;
         commands_.clear();
         skipPending_ = false;
         dislikePending_ = false;
@@ -319,11 +326,108 @@ void WaveController::SetStationActive(bool active) {
             }
             ++snapshot_.revision;
         }
-        shouldPause = config_.pauseWhenInactive && !snapshot_.stationActive;
+        shouldPause = userPaused_ || (config_.pauseWhenInactive && !snapshot_.stationActive);
     }
-    if (config_.pauseWhenInactive) {
-        streamServer_.SetPaused(shouldPause);
+    streamServer_.SetPaused(shouldPause);
+}
+
+void WaveController::ToggleUserPause() {
+    std::lock_guard<std::mutex> pauseLock(pauseMutex_);
+    bool shouldPause = false;
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        userPaused_ = !userPaused_;
+        const StatusCode targetLoadedStatus = ComputeActiveOrPausedStatus(snapshot_.stationActive);
+        if (hasLoadedTrack_ &&
+            (snapshot_.status == StatusCode::Ready || snapshot_.status == StatusCode::Paused)) {
+            snapshot_.status = targetLoadedStatus;
+        }
+        ++snapshot_.revision;
+        shouldPause = userPaused_ || (config_.pauseWhenInactive && !snapshot_.stationActive);
     }
+    streamServer_.SetPaused(shouldPause);
+}
+
+bool WaveController::IsUserPaused() const {
+    std::lock_guard<std::mutex> stateLock(stateMutex_);
+    return userPaused_;
+}
+
+void WaveController::RequestReconnect() {
+    if (ShouldCancel()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> stateLock(stateMutex_);
+        if (config_.oauthToken.empty()) {
+            snapshot_.status = StatusCode::MissingToken;
+            snapshot_.errorMessage = std::string(kErrMissingToken);
+            ++snapshot_.revision;
+            return;
+        }
+        snapshot_.status = StatusCode::Loading;
+        snapshot_.errorMessage.clear();
+        ++snapshot_.revision;
+    }
+    {
+        std::lock_guard<std::mutex> queueLock(queueMutex_);
+        if (stopRequested_) {
+            return;
+        }
+        reconnectRequested_ = true;
+        retryWakeRequested_ = true;
+    }
+    cv_.notify_one();
+}
+
+void WaveController::UpdateToken(std::string newToken) {
+    bool needStart = false;
+    {
+        std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex_);
+        {
+            std::lock_guard<std::mutex> stateLock(stateMutex_);
+            config_.oauthToken = newToken;
+            if (config_.oauthToken.empty()) {
+                snapshot_.status = StatusCode::MissingToken;
+                snapshot_.errorMessage = std::string(kErrMissingToken);
+            } else {
+                snapshot_.status = StatusCode::Loading;
+                snapshot_.errorMessage.clear();
+            }
+            ++snapshot_.revision;
+        }
+        if (client_) {
+            client_->SetOAuthToken(std::move(newToken));
+        }
+
+        if (workerThread_.joinable()) {
+            std::lock_guard<std::mutex> queueLock(queueMutex_);
+            if (!stopRequested_) {
+                reconnectRequested_ = true;
+                retryWakeRequested_ = true;
+            }
+            cv_.notify_one();
+        } else {
+            needStart = true;
+        }
+    }
+    if (needStart) {
+        Start();
+    }
+}
+
+bool WaveController::HasToken() const {
+    std::lock_guard<std::mutex> stateLock(stateMutex_);
+    return !config_.oauthToken.empty();
+}
+
+std::string WaveController::GetMaskedToken() const {
+    std::lock_guard<std::mutex> stateLock(stateMutex_);
+    return MaskOAuthToken(config_.oauthToken);
+}
+
+double WaveController::GetTrackElapsedSeconds() const {
+    return streamServer_.CurrentPlayedSeconds();
 }
 
 void WaveController::NotifyTrackEnded(uint64_t trackGen) {
@@ -353,7 +457,7 @@ void WaveController::WaitWithBackoff() {
     inBackoffWait_ = true;
     retryWakeRequested_ = false;
     cv_.wait_for(queueLock, delay, [&]() {
-        return stopRequested_ || retryWakeRequested_ || !commands_.empty();
+        return stopRequested_ || retryWakeRequested_ || reconnectRequested_ || !commands_.empty();
     });
     inBackoffWait_ = false;
     retryWakeRequested_ = false;
@@ -389,10 +493,29 @@ void WaveController::WorkerLoop() {
                 break;
             }
 
+            {
+                std::lock_guard<std::mutex> queueLock(queueMutex_);
+                if (reconnectRequested_) {
+                    reconnectRequested_ = false;
+                    authFailed_ = false;
+                    sessionInitialized_ = false;
+                    needsRecovery_ = false;
+                    uid_.clear();
+                    queue_.clear();
+                    commands_.clear();
+                    skipPending_ = false;
+                    dislikePending_ = false;
+                    ResetBackoff();
+                }
+            }
+
             if (authFailed_) {
                 std::unique_lock<std::mutex> queueLock(queueMutex_);
-                cv_.wait(queueLock, [&]() { return stopRequested_; });
-                break;
+                cv_.wait(queueLock, [&]() { return stopRequested_ || reconnectRequested_; });
+                if (stopRequested_) {
+                    break;
+                }
+                continue;
             }
 
             if (!sessionInitialized_) {
@@ -437,9 +560,14 @@ void WaveController::WorkerLoop() {
             bool hasCmd = false;
             {
                 std::unique_lock<std::mutex> queueLock(queueMutex_);
-                cv_.wait(queueLock, [&]() { return stopRequested_ || !commands_.empty(); });
+                cv_.wait(queueLock, [&]() {
+                    return stopRequested_ || reconnectRequested_ || !commands_.empty();
+                });
                 if (stopRequested_) {
                     break;
+                }
+                if (reconnectRequested_) {
+                    continue;
                 }
                 if (!commands_.empty()) {
                     cmd = std::move(commands_.front());
@@ -1017,7 +1145,7 @@ void WaveController::ClearTransientNetworkError() {
 }
 
 StatusCode WaveController::ComputeActiveOrPausedStatus(bool stationActive) const {
-    if (config_.pauseWhenInactive && !stationActive) {
+    if (userPaused_ || (config_.pauseWhenInactive && !stationActive)) {
         return StatusCode::Paused;
     }
     return StatusCode::Ready;

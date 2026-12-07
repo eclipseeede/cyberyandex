@@ -1,18 +1,73 @@
 #include "plugin/YandexWaveBridge.hpp"
 
+#include "core/Config.hpp"
+#include "core/Logger.hpp"
 #include "core/Types.hpp"
 #include "core/WaveController.hpp"
 
+#include <Windows.h>
+#include <shellapi.h>
+
 #include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <limits>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
 
 namespace {
 
+constexpr wchar_t kYandexOAuthUrlW[] =
+    L"https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d";
+
 std::shared_mutex g_bridgeMutex;
 yw::WaveController* g_controller = nullptr;
+std::filesystem::path g_configPath;
+std::mutex g_tokenMsgMutex;
+std::string g_tokenActionMessage;
+
+void SetTokenActionMessage(std::string msg) {
+    std::lock_guard<std::mutex> lock(g_tokenMsgMutex);
+    g_tokenActionMessage = std::move(msg);
+}
+
+std::string ReadClipboardUtf8() {
+    if (!OpenClipboard(nullptr)) {
+        return {};
+    }
+    struct ClipboardGuard {
+        ~ClipboardGuard() { CloseClipboard(); }
+    } guard;
+
+    HANDLE data = GetClipboardData(CF_UNICODETEXT);
+    if (data == nullptr) {
+        return {};
+    }
+    const auto* widePtr = static_cast<const wchar_t*>(GlobalLock(data));
+    if (widePtr == nullptr) {
+        return {};
+    }
+    struct LockGuard {
+        HANDLE h;
+        ~LockGuard() { GlobalUnlock(h); }
+    } lockGuard{data};
+
+    const size_t wideLen = wcsnlen(widePtr, 8192);
+    if (wideLen == 0) {
+        return {};
+    }
+    const int needed = WideCharToMultiByte(
+        CP_UTF8, 0, widePtr, static_cast<int>(wideLen), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) {
+        return {};
+    }
+    std::string utf8(static_cast<size_t>(needed), '\0');
+    WideCharToMultiByte(
+        CP_UTF8, 0, widePtr, static_cast<int>(wideLen), utf8.data(), needed, nullptr, nullptr);
+    return utf8;
+}
 
 template <typename Fn>
 void WithController(Fn&& fn) {
@@ -139,6 +194,75 @@ bool YandexWaveBridge::IsStationActive() {
     }
 }
 
+bool YandexWaveBridge::HasToken() {
+    try {
+        bool result = false;
+        WithController([&result](const yw::WaveController& controller) {
+            result = controller.HasToken();
+        });
+        return result;
+    } catch (...) {
+        return false;
+    }
+}
+
+Red::CString YandexWaveBridge::GetMaskedToken() {
+    try {
+        std::string masked;
+        WithController([&masked](const yw::WaveController& controller) {
+            masked = controller.GetMaskedToken();
+        });
+        return ToRedString(masked);
+    } catch (...) {
+        return Red::CString{};
+    }
+}
+
+Red::CString YandexWaveBridge::GetTokenActionMessage() {
+    try {
+        std::lock_guard<std::mutex> lock(g_tokenMsgMutex);
+        return ToRedString(g_tokenActionMessage);
+    } catch (...) {
+        return Red::CString{};
+    }
+}
+
+bool YandexWaveBridge::IsUserPaused() {
+    try {
+        bool paused = false;
+        WithController([&paused](const yw::WaveController& controller) {
+            paused = controller.IsUserPaused();
+        });
+        return paused;
+    } catch (...) {
+        return false;
+    }
+}
+
+int32_t YandexWaveBridge::GetTrackElapsedSeconds() {
+    try {
+        double sec = 0.0;
+        WithController([&sec](const yw::WaveController& controller) {
+            sec = controller.GetTrackElapsedSeconds();
+        });
+        if (!std::isfinite(sec) || sec < 0.0) {
+            return 0;
+        }
+        return static_cast<int32_t>(std::min<double>(sec, 86400.0));
+    } catch (...) {
+        return 0;
+    }
+}
+
+int32_t YandexWaveBridge::GetTrackDurationSeconds() {
+    try {
+        const uint32_t ms = GetSnapshotOrDefault().track.durationMs;
+        return static_cast<int32_t>(ms / 1000u);
+    } catch (...) {
+        return 0;
+    }
+}
+
 void YandexWaveBridge::Skip() {
     try {
         WithController([](yw::WaveController& controller) {
@@ -192,6 +316,77 @@ void YandexWaveBridge::SetStationActive(bool active) {
     }
 }
 
+void YandexWaveBridge::ToggleUserPause() {
+    try {
+        WithController([](yw::WaveController& controller) {
+            controller.ToggleUserPause();
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::Reconnect() {
+    try {
+        SetTokenActionMessage("Переподключаюсь к Яндекс Музыке...");
+        WithController([](yw::WaveController& controller) {
+            controller.RequestReconnect();
+        });
+    } catch (...) {
+    }
+}
+
+void YandexWaveBridge::OpenTokenBrowser() {
+    try {
+        const HINSTANCE res = ShellExecuteW(
+            nullptr, L"open", kYandexOAuthUrlW, nullptr, nullptr, SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(res) > 32) {
+            SetTokenActionMessage("Открыт браузер — скопируй URL после входа и нажми «Вставить»");
+        } else {
+            SetTokenActionMessage("Не удалось открыть браузер");
+        }
+    } catch (...) {
+        SetTokenActionMessage("Ошибка открытия браузера");
+    }
+}
+
+bool YandexWaveBridge::PasteTokenFromClipboard() {
+    try {
+        const std::string raw = ReadClipboardUtf8();
+        const std::string token = yw::ExtractOAuthToken(raw);
+        if (token.empty()) {
+            SetTokenActionMessage("В буфере нет токена (скопируй URL после входа в Яндекс)");
+            return false;
+        }
+
+        std::filesystem::path cfgPath;
+        {
+            std::shared_lock<std::shared_mutex> lock(g_bridgeMutex);
+            cfgPath = g_configPath;
+        }
+        if (cfgPath.empty()) {
+            SetTokenActionMessage("Путь к config.json не инициализирован");
+            return false;
+        }
+
+        std::string saveErr;
+        if (!yw::SaveOAuthTokenToFile(cfgPath, token, saveErr)) {
+            SetTokenActionMessage(saveErr.empty() ? "Ошибка сохранения config.json" : saveErr);
+            return false;
+        }
+
+        yw::Logger::Instance().SetSecretToScrub(token);
+        yw::Logger::Instance().Info("OAuth token updated via in-game settings panel");
+        WithController([&token](yw::WaveController& controller) {
+            controller.UpdateToken(token);
+        });
+        SetTokenActionMessage("Токен сохранён (" + yw::MaskOAuthToken(token) + "), подключаюсь...");
+        return true;
+    } catch (...) {
+        SetTokenActionMessage("Ошибка при чтении буфера обмена");
+        return false;
+    }
+}
+
 RTTI_DEFINE_CLASS(YandexWaveBridge, {
     RTTI_METHOD(GetStateRevision);
     RTTI_METHOD(GetTrackTitle);
@@ -204,23 +399,38 @@ RTTI_DEFINE_CLASS(YandexWaveBridge, {
     RTTI_METHOD(GetStatusCode);
     RTTI_METHOD(GetErrorMessage);
     RTTI_METHOD(IsStationActive);
+    RTTI_METHOD(HasToken);
+    RTTI_METHOD(GetMaskedToken);
+    RTTI_METHOD(GetTokenActionMessage);
+    RTTI_METHOD(IsUserPaused);
+    RTTI_METHOD(GetTrackElapsedSeconds);
+    RTTI_METHOD(GetTrackDurationSeconds);
     RTTI_METHOD(Skip);
     RTTI_METHOD(ToggleLike);
     RTTI_METHOD(Dislike);
     RTTI_METHOD(SetWaveSettings);
     RTTI_METHOD(SetStationActive);
+    RTTI_METHOD(ToggleUserPause);
+    RTTI_METHOD(Reconnect);
+    RTTI_METHOD(OpenTokenBrowser);
+    RTTI_METHOD(PasteTokenFromClipboard);
 });
 
-void YandexWaveBridge::AttachController(yw::WaveController* controller) noexcept {
+void YandexWaveBridge::AttachController(
+    yw::WaveController* controller,
+    std::filesystem::path configPath) noexcept {
     // Anchor RedLib's static registrar so Release /OPT:REF cannot discard it.
     [[maybe_unused]] const volatile void* registrarAnchor =
         &Red::ClassDefinition<YandexWaveBridge>::s_registrar;
 
     std::unique_lock<std::shared_mutex> lock(g_bridgeMutex);
     g_controller = controller;
+    g_configPath = std::move(configPath);
+    SetTokenActionMessage({});
 }
 
 void YandexWaveBridge::DetachController() noexcept {
     std::unique_lock<std::shared_mutex> lock(g_bridgeMutex);
     g_controller = nullptr;
+    g_configPath.clear();
 }

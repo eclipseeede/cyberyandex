@@ -82,6 +82,8 @@ public:
     virtual ApiResult<bool> UpdateWaveSettings(
         const WaveSettings& settings,
         const std::atomic<bool>& cancel) = 0;
+
+    virtual void SetOAuthToken(std::string /*token*/) {}
 };
 
 } // namespace yw
