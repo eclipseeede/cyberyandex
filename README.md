@@ -13,7 +13,7 @@
 
 <br/>
 
-![CyberYandex In-Car Night City](docs/screenshots/03-in-car-hud.jpg)
+![CyberYandex Hero — Night City](docs/screenshots/00-hero.jpg)
 
 </div>
 
@@ -24,6 +24,10 @@
 | Двойная панель (Настройки + Плеер) | Очередь треков во вкладке `LIBRARY` |
 |---|---|
 | ![Dual Panel UI](docs/screenshots/01-dual-panel.jpg) | ![Library Queue](docs/screenshots/02-library-queue.jpg) |
+
+| В салоне авто (ночной Найт-Сити) |
+|---|
+| ![In-Car HUD](docs/screenshots/03-in-car-hud.jpg) |
 
 ---
 
